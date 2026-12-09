@@ -39,6 +39,7 @@ function spend(state: GameState, map: MapData, e: Empire, owned: number[]) {
 }
 
 function attack(state: GameState, map: MapData, e: Empire, owned: number[], p: AiProfile) {
+  if (state.time < B.AI_GRACE) return
   const mine = state.invasions.filter((i) => i.attacker === e.id)
   if (mine.length >= p.maxInvasions || draw(state) < p.idle) return
   const available = e.army * (1 - p.reserve)

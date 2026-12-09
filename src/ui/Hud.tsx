@@ -41,7 +41,7 @@ export function TopBar({ game, stats }: P) {
           ) : rival ? (
             <span className="flex items-center gap-1.5 truncate"><Crown size={13} className="text-gold" />Lead over <i className="inline-block size-2.5 rounded-full" style={{ background: rival.e.color }} />{rival.e.name} <b className="tabular-nums">{pct(rival.s.share)}</b></span>
           ) : null}
-          <span className="text-gold">Goal {B.WIN_SHARE * 100}%</span>
+          <span className="hidden text-gold sm:inline">Goal {B.WIN_SHARE * 100}%</span>
         </div>
       </div>
     </div>

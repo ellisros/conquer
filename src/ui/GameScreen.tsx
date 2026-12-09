@@ -36,6 +36,7 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
       },
     }
     view.focus(game.state.config.startTerritory)
+    if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game
 
     let last = performance.now()
     let raf = requestAnimationFrame(function loop(now) {

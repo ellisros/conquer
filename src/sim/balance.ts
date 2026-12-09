@@ -28,6 +28,8 @@ export const B = {
   SEA_PENALTY: 0.75,
   CAPTURE_POP_KEEP: 0.75,
   MIN_INVASION: 50,
+  /** AIs hold their fire this long so the player can orient */
+  AI_GRACE: 30,
 }
 
 export const basePopOf = (cells: number) => Math.round(3000 + 150 * Math.sqrt(cells))
