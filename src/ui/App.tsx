@@ -1,8 +1,8 @@
 import { useCallback, useState } from 'react'
 import { Game } from '../game/game'
-import { readSave } from '../game/saves'
-import { loadMap } from '../maps'
+import { readSave, restore } from '../game/saves'
 import type { MatchConfig } from '../sim/types'
+import { loadWorld } from '../world'
 import { GameScreen } from './GameScreen'
 import { MainMenu } from './MainMenu'
 import { Setup } from './Setup'
@@ -15,8 +15,8 @@ export function App() {
 
   const start = useCallback(async (config: MatchConfig) => {
     setBusy(true)
-    const map = await loadMap(config.mapId, config.seed)
-    setScreen({ name: 'game', game: Game.create(map, config) })
+    const world = await loadWorld(config.worldId, config.seed)
+    setScreen({ name: 'game', game: Game.create(world, config) })
     setBusy(false)
   }, [])
 
@@ -24,8 +24,9 @@ export function App() {
     const save = readSave()
     if (!save) return
     setBusy(true)
-    const map = await loadMap(save.state.mapId, save.state.config.seed)
-    setScreen({ name: 'game', game: new Game(map, save.state) })
+    const { worldId, config } = save.game.state
+    const world = await loadWorld(worldId, config.seed)
+    setScreen({ name: 'game', game: new Game(world, restore(save, world)) })
     setBusy(false)
   }, [])
 
@@ -34,11 +35,11 @@ export function App() {
       {screen.name === 'menu' && <MainMenu onPlay={() => setScreen({ name: 'setup' })} onContinue={resume} />}
       {screen.name === 'setup' && <Setup onBack={() => setScreen({ name: 'menu' })} onStart={start} />}
       {screen.name === 'game' && (
-        <GameScreen key={screen.game.state.config.seed + screen.game.map.id} game={screen.game} onQuit={() => setScreen({ name: 'menu' })} onRematch={() => setScreen({ name: 'setup' })} />
+        <GameScreen key={screen.game.state.config.seed + screen.game.world.id} game={screen.game} onQuit={() => setScreen({ name: 'menu' })} onRematch={() => setScreen({ name: 'setup' })} />
       )}
       {busy && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/70">
-          <div className="label animate-pulse tracking-[0.3em]">Deploying armies…</div>
+          <div className="label animate-pulse tracking-[0.3em]">Generating world…</div>
         </div>
       )}
     </>

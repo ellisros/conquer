@@ -1,0 +1,88 @@
+import type { World } from '../world/types'
+import { NAV_CELL } from '../world/types'
+import { B } from './balance'
+import { oceanCellNear } from './buildings'
+import { pushEvent } from './events'
+import { astar, simplify } from './path'
+import { draw } from './rng'
+import type { Building, GameState, Ship } from './types'
+
+const routeCache = new WeakMap<GameState, Map<string, number[] | null>>()
+
+function route(s: GameState, w: World, a: Building, b: Building): number[] | null {
+  let cache = routeCache.get(s)
+  if (!cache) routeCache.set(s, (cache = new Map()))
+  const key = `${a.id}-${b.id}`
+  if (cache.has(key)) return cache.get(key)!
+  const c0 = oceanCellNear(w, a.x, a.y), c1 = oceanCellNear(w, b.x, b.y)
+  let pts: number[] | null = null
+  if (c0 >= 0 && c1 >= 0) {
+    const path = astar(w.navW, w.navH, c0, c1, (c) => w.nav[c] === 1, 60000)
+    if (path) {
+      pts = [a.x, a.y]
+      for (const c of path) pts.push((c % w.navW) * NAV_CELL + NAV_CELL / 2, ((c / w.navW) | 0) * NAV_CELL + NAV_CELL / 2)
+      pts.push(b.x, b.y)
+      pts = simplify(pts, 2)
+    }
+  }
+  cache.set(key, pts)
+  return pts
+}
+
+export function launchShip(s: GameState, w: World, from: Building): boolean {
+  const ports = s.buildings.filter((p) => p.type === 'port' && p !== from)
+  if (!ports.length) return false
+  const d = (p: Building) => Math.hypot(p.x - from.x, p.y - from.y)
+  const foreign = ports.filter((p) => p.owner !== from.owner && d(p) < 2200).sort((x, y) => d(x) - d(y)).slice(0, 5)
+  const own = ports.filter((p) => p.owner === from.owner && d(p) < 2200)
+  const pool = foreign.length ? foreign : own
+  // Try a few partners until one has a sea route.
+  for (let tries = 0; tries < 3 && pool.length; tries++) {
+    const to = pool.splice(Math.floor(draw(s) * pool.length), 1)[0]
+    const pts = route(s, w, from, to)
+    if (!pts) continue
+    let len = 0
+    for (let i = 2; i < pts.length; i += 2) len += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1])
+    s.ships.push({ id: s.nextId++, owner: from.owner, from: from.id, to: to.id, route: pts, len, dist: 0, x: pts[0], y: pts[1], angle: 0 })
+    return true
+  }
+  return false
+}
+
+function place(ship: Ship) {
+  let d = ship.dist
+  const p = ship.route
+  for (let i = 2; i < p.length; i += 2) {
+    const seg = Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1])
+    if (d <= seg || i === p.length - 2) {
+      const t = seg ? Math.min(1, d / seg) : 1
+      ship.x = p[i - 2] + (p[i] - p[i - 2]) * t
+      ship.y = p[i - 1] + (p[i + 1] - p[i - 1]) * t
+      ship.angle = Math.atan2(p[i + 1] - p[i - 1], p[i] - p[i - 2])
+      return
+    }
+    d -= seg
+  }
+}
+
+export function stepTrade(s: GameState, w: World, dt: number) {
+  for (const b of s.buildings) {
+    if (b.type !== 'port' || s.time < b.nextShip) continue
+    const active = s.ships.filter((sh) => sh.from === b.id).length
+    b.nextShip = s.time + B.PORT_SHIP_INTERVAL
+    if (active >= 1) continue
+    if (!launchShip(s, w, b)) b.nextShip = s.time + 25
+  }
+  for (const ship of [...s.ships]) {
+    ship.dist += B.SHIP_SPEED * dt
+    if (ship.dist >= ship.len) {
+      s.ships.splice(s.ships.indexOf(ship), 1)
+      const to = s.buildings.find((b) => b.id === ship.to)
+      const foreign = !!to && to.owner !== ship.owner
+      const reward = Math.round((B.TRADE_BASE + ship.len * B.TRADE_PER_PX) * (foreign ? 1.5 : 1))
+      s.empires[ship.owner].gold += reward
+      if (foreign && s.empires[to!.owner].alive) s.empires[to!.owner].gold += Math.round(reward * B.TRADE_PARTNER_SHARE)
+      pushEvent(s, 'trade', ship.owner, foreign ? to!.owner : -1, reward)
+    } else place(ship)
+  }
+}

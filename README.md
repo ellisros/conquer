@@ -1,6 +1,6 @@
 # CONQUER
 
-A real-time, map-based country conquest game for the browser, inspired by the pace and presentation of Roblox WarFront. Pick a country, out-expand AI empires on a pixel-art world map, and take 60% of it.
+A real-time country-conquest game for the browser, inspired by the pace and presentation of Roblox WarFront. The world is a 2064×1090 pixel-art map where **every pixel is a unit of territory**. Start with a small patch, expand, build an economy and out-fight AI countries until you hold 40% of the land.
 
 Everything runs client-side. No accounts, no backend. Saves live in `localStorage`.
 
@@ -9,37 +9,45 @@ Everything runs client-side. No accounts, no backend. Saves live in `localStorag
 ```bash
 npm install
 npm run dev        # http://localhost:5173
-npm test           # simulation, map and AI tests (Vitest)
+npm test           # simulation, world and AI tests (Vitest)
 npm run build      # static site in dist/
+npm run maps       # regenerate src/data/worlds/*.json from Natural Earth
 ```
 
-The build uses relative asset paths, so `dist/` works on GitHub Pages, itch.io or any static host. `.github/workflows/deploy.yml` publishes to GitHub Pages on every push to `main` (enable Pages → Source: GitHub Actions in the repo settings).
+`.github/workflows/deploy.yml` publishes to GitHub Pages on every push to `main`.
 
 ## How to play
 
-- **Invade:** click a neighbouring enemy or unclaimed country. Your army marches in using the *Send %* slider. Hover first: the tooltip says whether you are sending enough.
-- **Combat:** a Lanchester-style exchange. Concentration wins: a force twice the defence wins with most of its troops alive. Sea crossings are 25% weaker. Retreat from the Attacks panel.
-- **Economy:** population earns money and feeds your army. Click your own country to build **cities** (more population and income) or **fortify** (stronger defence).
-- **Win:** hold 60% of the world (weighted by territory size) or be the last empire standing.
-- **Keys:** `Space` pause, `1`-`4` speed, `Tab` stats, `Esc` menu, wheel/pinch zoom, drag to pan.
+- **Map:** wheel/pinch to zoom down to single pixels, drag to pan. Click a tile for owner info, click a building for its panel. Countries are fictional and generated each match; most land starts unclaimed.
+- **Attack:** pick unclaimed land or an enemy tile, set the *Send %* slider and press **Attack** (or double-click). Troops capture pixels one by one outward from your border, recolouring them as they go. Speed scales with troops but with diminishing returns: roughly 100 troops is slow, 1,000 is noticeably faster, 10,000 is very fast but never instant. Capturing costs troops, enemy land costs more, and you can only advance through land that touches your territory. Several fronts can run at once; retreat from the Fronts panel.
+- **Economy:** population grows toward a cap set by your land and cities, and produces troops and gold.
+- **Buildings** (bottom bar or `C` `F` `P` `D`, then click your land; `Esc` cancels):
+  - **City:** raises max population.
+  - **Factory:** gold income (with upkeep) and builds animated **railroads** to nearby cities, ports and factories. Intact rail links speed up troop recovery and conquest. Cutting a line (enemy takes the land under it) breaks the link.
+  - **Port:** coast only. Sends trade ships to other ports, paying gold on arrival (more for foreign ports and long routes; the partner earns a share). More ports mean more simultaneous routes. Ports also let your troops land on other landmasses.
+  - **Defence post:** guards a radius (shown when selected). Attackers pay more per pixel inside it, and the post fires projectiles at nearby invaders, recapturing a few pixels at limited intervals. Neighbouring posts support each other.
+- **Win:** 40% of all land, or be the last country standing.
+- **Keys:** `Space` pause, `1`-`4` speed, `Tab` stats, `Esc` cancel/menu, `+`/`-` zoom, `Delete` demolish selected building.
 
-## Maps
+## Worlds
 
-Earth, Europe, North America, Asia (real borders from Natural Earth, rasterised to pixel grids) and a seeded random world. Neighbours come from the pixel borders; island nations are linked across short sea gaps so every map is fully connected.
+Earth (2064×1090, real coastlines in Miller projection), Europe, North America, Asia (same pixel density, rasterised from Natural Earth) and a seeded random world. Because coastlines are real, continent sizes follow real geography.
 
 ## Layout
 
 ```
-scripts/build-maps.ts   Natural Earth -> src/data/maps/*.json (run: npm run maps)
-src/maps/               map builder (neighbours, sea links, label anchors), random world generator
-src/sim/                pure game simulation: state, step, combat, actions, AI, balance numbers, tests
-src/render/mapView.ts   canvas pixel renderer, pan/zoom, picking, invasion arrows
-src/game/               match controller (fixed-step loop) and localStorage saves
-src/ui/                 React screens and HUD (Tailwind)
+scripts/build-worlds.ts   Natural Earth -> src/data/worlds/*.json (RLE land masks)
+src/world/                world loading, landmass labelling, ocean navigation grid, random world generator
+src/sim/                  pure simulation: territory + edge lists, pixel attacks, buildings, rails, trade, AI, saves, balance, tests
+src/render/               canvas renderer: dirty-tile ImageData for pixels, vector overlays for buildings/rails/ships/VFX
+src/game/                 match controller (fixed-step loop, selection, actions) and saves
+src/ui/                   React screens and HUD (Tailwind)
 ```
 
-The simulation has no DOM or React dependency and is fully serialisable, which is what makes saves and headless AI-vs-AI test matches simple. All tuning numbers are in `src/sim/balance.ts`.
+Performance notes: ownership is a single `Uint8Array`; every change goes through `setOwner`, which keeps per-country border lists current and queues the pixel for the renderer. Attacks use a priority-queue frontier over border pixels, so no code scans the whole map per tick. The renderer repaints only changed 64px tiles and draws everything onto one canvas. No DOM element per pixel.
+
+The simulation has no DOM or React dependency, which makes saves and headless AI-vs-AI test matches simple. All tuning numbers are in `src/sim/balance.ts`.
 
 ## Credits
 
-Country shapes: [Natural Earth](https://www.naturalearthdata.com/) via `world-atlas`; country names via `world-countries`. Font: Montserrat (OFL). Gameplay inspired by Roblox WarFront; this is an independent project with original code and no WarFront assets.
+Land shapes: [Natural Earth](https://www.naturalearthdata.com/) via `world-atlas`. Font: Montserrat (OFL). Gameplay inspired by Roblox WarFront; this is an independent project with original code and no WarFront assets.

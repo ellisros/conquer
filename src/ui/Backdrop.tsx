@@ -1,17 +1,16 @@
 import { useEffect, useRef } from 'react'
-import { MapView, type Scene } from '../render/mapView'
-import { loadMap } from '../maps'
+import { PixelView } from '../render/pixelView'
+import { loadWorld } from '../world'
 
 /** Slowly drifting Earth for the menu background. */
 export function Backdrop() {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    let view: MapView | null = null
+    let view: PixelView | null = null
     let dead = false
-    loadMap('earth').then((map) => {
+    loadWorld('earth').then((world) => {
       if (dead || !ref.current) return
-      const scene: Scene = { map, state: null, ownerColor: () => null, selected: -1, hover: -1 }
-      view = new MapView(ref.current, scene)
+      view = new PixelView(ref.current, { world, state: null, playerId: 0, selectedBuilding: -1, highlightEmpire: -1, placing: null, focus: null })
       view.drift = true
     })
     return () => { dead = true; view?.destroy() }

@@ -1,21 +1,21 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Game } from '../game/game'
-import { MapView } from '../render/mapView'
-import { computeStats } from '../sim/stats'
-import { PLAYER_ID } from '../sim/state'
-import { Attacks, Controls, Leaderboard, ResourceBar, TerritoryPanel, ToastView, Tooltip, TopBar } from './Hud'
+import { PixelView } from '../render/pixelView'
+import { BUILDINGS } from '../sim/balance'
+import { BUILDING_TYPES } from '../sim/types'
+import { Attacks, BuildBar, Controls, InfoPanel, Leaderboard, ToastView, Tooltip, TopBar, TroopBar } from './Hud'
 import { EndModal, PauseMenu, StatsModal } from './Modals'
 
 export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: () => void; onRematch: () => void }) {
-  const version = useSyncExternalStore(game.subscribe, game.getVersion)
+  useSyncExternalStore(game.subscribe, game.getVersion)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const [tip, setTip] = useState<{ tid: number; x: number; y: number } | null>(null)
+  const viewRef = useRef<PixelView | null>(null)
+  const [tip, setTip] = useState<{ x: number; y: number; cx: number; cy: number } | null>(null)
   const [menu, setMenu] = useState(false)
   const [statsOpen, setStatsOpen] = useState(false)
   const [watching, setWatching] = useState(false)
   const wasPaused = useRef(false)
   const menuOpen = useRef(false)
-  const stats = useMemo(() => computeStats(game.state, game.map), [game, version]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const openMenu = (open: boolean) => {
     if (open) { wasPaused.current = game.paused; game.setPaused(true) } else game.setPaused(wasPaused.current)
@@ -23,20 +23,40 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
     setMenu(open)
   }
 
+  const find = () => {
+    const p = game.player
+    const c = game.state.buildings.find((b) => b.owner === 0 && b.type === 'city')
+    const x = c ? c.x : p.pixels ? p.sx / p.pixels : game.state.config.startX
+    const y = c ? c.y : p.pixels ? p.sy / p.pixels : game.state.config.startY
+    viewRef.current?.focus(x, y)
+  }
+
   useEffect(() => {
-    const view = new MapView(canvas.current!, game)
+    const view = new PixelView(canvas.current!, game)
+    viewRef.current = view
     view.handlers = {
-      onHover: (tid, x, y) => { game.hover = tid; setTip(tid >= 0 ? { tid, x, y } : null) },
-      onClick: (tid, _x, _y, button) => {
-        if (button !== 0 || game.paused) return
-        if (tid < 0) { game.selected = -1; game.notify(); return }
-        if (game.state.territories[tid].owner === PLAYER_ID) game.selected = game.selected === tid ? -1 : tid
-        else if (game.player.alive) game.invade(tid)
-        game.notify()
+      onHover: (x, y, cx, cy) => {
+        game.hover = x >= 0 ? { x, y } : null
+        if (game.placing) game.aim(x, y)
+        setTip(x >= 0 && !game.placing ? { x, y, cx, cy } : null)
+      },
+      onClick: (x, y, _cx, _cy, button) => {
+        if (game.paused) return
+        if (game.placing) {
+          if (button !== 0 && x < 0) return
+          if (x >= 0) game.tryPlace(x, y)
+          return
+        }
+        if (button !== 0) return
+        game.select(x, y, Math.max(2, 9 / view.view.k))
+      },
+      onDoubleClick: (x, y) => {
+        if (x < 0 || game.paused || game.placing || !game.player.alive) return
+        if (game.ownerAt(x, y) !== 0) game.attackAt(x, y)
       },
     }
-    view.focus(game.state.config.startTerritory)
-    if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game
+    find()
+    if (import.meta.env.DEV) Object.assign(window, { __game: game, __view: view })
 
     let last = performance.now()
     let raf = requestAnimationFrame(function loop(now) {
@@ -46,14 +66,20 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
     })
 
     const key = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLSelectElement) return
+      if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement && e.target.type === 'text') return
+      const k = e.key.toLowerCase()
+      const bt = BUILDING_TYPES.find((t) => BUILDINGS[t].key.toLowerCase() === k)
+      if (bt && !e.ctrlKey && !e.metaKey) { game.startPlacing(bt); return }
       if (e.code === 'Space') { e.preventDefault(); game.setPaused(!game.paused) }
       else if (e.key >= '1' && e.key <= '4') game.setSpeed([1, 2, 4, 8][+e.key - 1])
       else if (e.key === 'Tab') { e.preventDefault(); setStatsOpen((s) => !s) }
       else if (e.key === 'Escape') {
-        if (game.selected >= 0) { game.selected = -1; game.notify() } else openMenu(!menuOpen.current)
-      } else if (e.key === '+' || e.key === '=') view.zoomBy(1.3)
-      else if (e.key === '-') view.zoomBy(1 / 1.3)
+        if (game.placing) game.cancelPlacing()
+        else if (game.selPixel) game.clearSelection()
+        else openMenu(!menuOpen.current)
+      } else if (e.key === 'Delete' && game.selectedBuilding >= 0) game.demolish(game.selectedBuilding)
+      else if (e.key === '+' || e.key === '=') view.zoomBy(1.4)
+      else if (e.key === '-') view.zoomBy(1 / 1.4)
     }
     window.addEventListener('keydown', key)
     return () => {
@@ -67,30 +93,34 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
 
   const eliminated = !game.player.alive && !game.state.over && !watching
   return (
-    <div className="relative h-full w-full">
+    <div className="relative h-full w-full" style={{ cursor: game.placing ? 'crosshair' : undefined }}>
       <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
       <div className="pointer-events-none absolute inset-0 flex flex-col gap-3 p-3">
-        <div className="relative flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 max-w-full lg:absolute lg:left-1/2 lg:-translate-x-1/2"><TopBar game={game} stats={stats} /></div>
-          <div className="ml-auto lg:ml-0 lg:absolute lg:right-0"><Controls game={game} onStats={() => setStatsOpen(true)} onMenu={() => openMenu(true)} /></div>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <TopBar game={game} />
+          <Controls game={game} onStats={() => setStatsOpen(true)} onMenu={() => openMenu(true)} onFind={find} onZoom={(f) => viewRef.current?.zoomBy(f)} />
         </div>
-        <div className="flex min-h-0 flex-1 items-start justify-between gap-3 lg:pt-16">
-          <div className="pt-0 lg:pt-0"><Attacks game={game} /></div>
-          <div className="flex flex-col items-end gap-3 lg:pt-0">
-            <Leaderboard game={game} stats={stats} />
-            <TerritoryPanel game={game} onClose={() => { game.selected = -1; game.notify() }} />
+        <div className="flex min-h-0 flex-1 items-start justify-between gap-3">
+          <Attacks game={game} />
+          <div className="ml-auto flex flex-col items-end gap-3">
+            <Leaderboard game={game} />
+            <InfoPanel game={game} />
           </div>
         </div>
         <div className="flex flex-col items-center gap-2">
           <ToastView game={game} />
-          <ResourceBar game={game} stats={stats} />
+          {game.placing && <div className="panel px-3 py-1.5 text-xs font-bold text-gold">Click your land to place a {BUILDINGS[game.placing.type].name} · Esc to cancel</div>}
+          <div className="flex flex-wrap items-end justify-center gap-2">
+            <TroopBar game={game} />
+            <BuildBar game={game} />
+          </div>
         </div>
       </div>
       <Tooltip game={game} tip={game.paused ? null : tip} />
       {menu && <PauseMenu game={game} onResume={() => openMenu(false)} onQuit={onQuit} />}
-      {statsOpen && !menu && <StatsModal game={game} stats={stats} onClose={() => setStatsOpen(false)} />}
+      {statsOpen && !menu && <StatsModal game={game} onClose={() => setStatsOpen(false)} />}
       {(game.state.over || eliminated) && !menu && (
-        <EndModal game={game} stats={stats} onMenu={onQuit} onRematch={onRematch} onWatch={eliminated ? () => setWatching(true) : undefined} />
+        <EndModal game={game} onMenu={onQuit} onRematch={onRematch} onWatch={eliminated ? () => setWatching(true) : undefined} />
       )}
     </div>
   )

@@ -1,0 +1,51 @@
+import type { World } from '../world/types'
+import { reindexBuildings } from './buildings'
+import { rebuildTerritory } from './territory'
+import type { Empire, GameState } from './types'
+
+export interface SavedGame {
+  v: 2
+  state: Omit<GameState, 'owner' | 'edgePos' | 'postsBy' | 'changed' | 'fx' | 'empires'> & { empires: Omit<Empire, 'edge'>[] }
+  /** alternating run lengths over the owner array: [value, run, value, run, ...] */
+  ownerRle: number[]
+}
+
+export function serialize(s: GameState): SavedGame {
+  const rle: number[] = []
+  let cur = s.owner[0], run = 0
+  for (let i = 0; i < s.owner.length; i++) {
+    if (s.owner[i] === cur) run++
+    else { rle.push(cur, run); cur = s.owner[i]; run = 1 }
+  }
+  rle.push(cur, run)
+  const { owner: _o, edgePos: _e, postsBy: _p, changed: _c, fx: _f, empires, attacks, ...rest } = s
+  void _o; void _e; void _p; void _c; void _f
+  return {
+    v: 2,
+    ownerRle: rle,
+    state: {
+      ...rest,
+      empires: empires.map(({ edge: _edge, ...e }) => (void _edge, e)),
+      attacks: attacks.map(({ heap: _h, queued: _q, beach: _b, reseedAt: _r, ...a }) => (void _h, void _q, void _b, void _r, a)),
+    },
+  }
+}
+
+export function deserialize(save: SavedGame, w: World): GameState {
+  const owner = new Uint8Array(w.w * w.h)
+  let p = 0
+  for (let i = 0; i < save.ownerRle.length; i += 2) { owner.fill(save.ownerRle[i], p, p + save.ownerRle[i + 1]); p += save.ownerRle[i + 1] }
+  const s = {
+    ...save.state,
+    owner,
+    edgePos: new Int32Array(owner.length).fill(-1),
+    postsBy: [],
+    changed: [],
+    fx: [],
+    fullRepaint: true,
+    empires: save.state.empires.map((e) => ({ ...e, edge: [] })),
+  } as GameState
+  rebuildTerritory(s, w)
+  reindexBuildings(s)
+  return s // attacks reseed themselves on their first step
+}

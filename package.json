@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "maps": "tsx scripts/build-maps.ts"
+    "maps": "tsx scripts/build-worlds.ts"
   },
   "dependencies": {
     "@fontsource-variable/montserrat": "^5.3.1",

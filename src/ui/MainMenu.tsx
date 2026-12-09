@@ -25,7 +25,7 @@ export function MainMenu({ onPlay, onContinue }: { onPlay: () => void; onContinu
           </button>
           <button className="btn btn-green" disabled={!save} onClick={onContinue}>
             <RotateCcw size={16} />
-            {save ? `Continue · ${save.state.mapId.replace('-', ' ')} · ${clock(save.state.time)}` : 'Continue'}
+            {save ? `Continue · ${save.game.state.worldId.replace('-', ' ')} · ${clock(save.game.state.time)}` : 'Continue'}
           </button>
           <button className="btn" onClick={() => setHelp(true)}>
             <HelpCircle size={16} /> How to play

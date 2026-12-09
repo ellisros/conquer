@@ -1,62 +1,94 @@
-import type { Difficulty } from './types'
+import type { BuildingType, Difficulty } from './types'
 
-/** All tunable numbers live here. Money is per game-second. */
+/** All tunable numbers live here. Times are game-seconds, distances are world pixels. */
 export const B = {
   STEP: 0.1,
-  WIN_SHARE: 0.6,
-  MAX_CITIES: 5,
-  MAX_FORT: 3,
-  CITY_POP: 0.3, // + share of basePop per city
-  CITY_INCOME: 1.5,
-  POP_INCOME: 0.0015,
-  CITY_COST: 400,
-  CITY_COST_GROWTH: 1.7,
-  FORT_COST: 200,
-  FORT_COST_GROWTH: 1.6,
-  FORT_DEFENCE: 0.25,
-  FORT_GARRISON: 0.15,
-  POP_GROWTH: 0.02,
-  GARRISON_SHARE: 0.15,
-  GARRISON_REGEN: 0.04,
-  ARMY_SHARE: 0.3,
-  ARMY_REGEN: 0.02,
-  NEUTRAL_GARRISON: 0.15,
-  START_MONEY: 300,
-  START_POP: 0.6,
-  /** kill rate of the Lanchester-style exchange per second */
-  COMBAT_RATE: 0.06,
-  SEA_PENALTY: 0.75,
-  CAPTURE_POP_KEEP: 0.75,
-  MIN_INVASION: 50,
-  /** AIs hold their fire this long so the player can orient */
+  WIN_SHARE: 0.4,
+
+  // population & troops
+  POP_PER_PIXEL: 4,
+  START_POP: 0.55,
+  POP_GROWTH: 0.015,
+  TROOP_SHARE: 0.25,
+  TROOP_REGEN: 0.009,
+  POP_INCOME: 0.002,
+  START_GOLD: 300,
+
+  // pixel warfare: capture speed in pixels/second = RATE_COEF * troops^RATE_EXP
+  RATE_COEF: 1.2,
+  RATE_EXP: 0.55,
+  NEUTRAL_COST: 1.2,
+  ENEMY_COST: 1.8,
+  /** troops lost per captured pixel scale with the defender's troop density */
+  DENSITY_COST: 1.2,
+  KILL_RATIO: 0.7,
+  MIN_ATTACK: 20,
   AI_GRACE: 30,
+  FOCUS_PULL: 0.5,
+  /** how far a port lets troops land across open water */
+  AMPHIBIOUS_RANGE: 90,
+  AMPHIBIOUS_COST: 2,
+
+  // buildings
+  MIN_SPACING: 6,
+  CITY_POP: 2000,
+  FACTORY_INCOME: 3.5,
+  FACTORY_UPKEEP: 0.5,
+  RAIL_PER_LINK: 0.1,
+  RAIL_MAX: 0.5,
+  RAIL_SPEED: 30,
+  RAIL_RANGE: 420,
+  PORT_SHIP_INTERVAL: 14,
+  SHIP_SPEED: 45,
+  TRADE_BASE: 15,
+  TRADE_PER_PX: 0.04,
+  TRADE_PARTNER_SHARE: 0.6,
+  POST_RADIUS: 60,
+  POST_INTERVAL: 2,
+  POST_SHOTS: 6,
+  POST_SHOT_COST: 1.5,
+  POST_DEFENCE: 0.6,
+  POST_DEFENCE_MAX: 2,
+  DEMOLISH_REFUND: 0.5,
 }
 
-export const basePopOf = (cells: number) => Math.round(3000 + 150 * Math.sqrt(cells))
-export const cityCost = (cities: number) => Math.round(B.CITY_COST * B.CITY_COST_GROWTH ** cities)
-export const fortCost = (fort: number) => Math.round(B.FORT_COST * B.FORT_COST_GROWTH ** fort)
-export const maxPopOf = (basePop: number, cities: number) => basePop * (1 + B.CITY_POP * cities)
-export const defenceMul = (fort: number) => 1 + B.FORT_DEFENCE * fort
+export interface BuildingInfo {
+  name: string
+  base: number
+  growth: number
+  blurb: string
+  key: string
+}
+
+export const BUILDINGS: Record<BuildingType, BuildingInfo> = {
+  city: { name: 'City', base: 250, growth: 1.3, key: 'C', blurb: `Raises maximum population by ${B.CITY_POP.toLocaleString()}. More population means more troops and gold.` },
+  factory: { name: 'Factory', base: 400, growth: 1.35, key: 'F', blurb: `+${B.FACTORY_INCOME} gold/s (−${B.FACTORY_UPKEEP} upkeep). Builds railroads to nearby cities, ports and factories; each rail link speeds troop recovery and conquest by ${B.RAIL_PER_LINK * 100}% (max ${B.RAIL_MAX * 100}%).` },
+  port: { name: 'Port', base: 300, growth: 1.3, key: 'P', blurb: 'Coast only. Sends trade ships to other ports for gold (more with foreign ports and long routes) and lets troops land across open water.' },
+  post: { name: 'Defence post', base: 200, growth: 1.25, key: 'D', blurb: `Guards a ${B.POST_RADIUS}px radius: attackers pay more per pixel there, and it fires back at invaders. Posts support each other.` },
+}
+
+export const buildingCost = (type: BuildingType, owned: number) => Math.round(BUILDINGS[type].base * BUILDINGS[type].growth ** owned)
+
+/** Pixels per second a force of this size can capture. */
+export const captureRate = (troops: number) => B.RATE_COEF * Math.max(0, troops) ** B.RATE_EXP
 
 export interface AiProfile {
   interval: number
-  margin: number
-  /** how much more than the bare minimum it sends */
-  overkill: number
-  maxInvasions: number
+  maxAttacks: number
   reserve: number
   incomeMul: number
   armyMul: number
   aggression: number
   blunder: number
   idle: number
-  /** extra appetite for the human player's land */
   hunt: number
+  /** share of free troops sent when attacking */
+  commit: number
 }
 
 export const AI: Record<Difficulty, AiProfile> = {
-  easy: { interval: 4.5, margin: 1.5, overkill: 1.1, maxInvasions: 1, reserve: 0.35, incomeMul: 0.8, armyMul: 0.85, aggression: 0.5, blunder: 0.3, idle: 0.35, hunt: 1 },
-  normal: { interval: 3, margin: 1.25, overkill: 1.4, maxInvasions: 2, reserve: 0.25, incomeMul: 1, armyMul: 1, aggression: 0.8, blunder: 0.12, idle: 0.12, hunt: 1 },
-  hard: { interval: 1.8, margin: 1.15, overkill: 1.7, maxInvasions: 3, reserve: 0.2, incomeMul: 1.1, armyMul: 1.1, aggression: 1, blunder: 0.04, idle: 0, hunt: 1.2 },
-  expert: { interval: 1, margin: 1.08, overkill: 2, maxInvasions: 4, reserve: 0.12, incomeMul: 1.25, armyMul: 1.2, aggression: 1.2, blunder: 0, idle: 0, hunt: 1.4 },
+  easy: { interval: 5, maxAttacks: 1, reserve: 0.4, incomeMul: 0.8, armyMul: 0.85, aggression: 0.5, blunder: 0.3, idle: 0.35, hunt: 1, commit: 0.4 },
+  normal: { interval: 3, maxAttacks: 2, reserve: 0.3, incomeMul: 1, armyMul: 1, aggression: 0.8, blunder: 0.12, idle: 0.12, hunt: 1, commit: 0.55 },
+  hard: { interval: 2, maxAttacks: 3, reserve: 0.2, incomeMul: 1.1, armyMul: 1.1, aggression: 1, blunder: 0.04, idle: 0, hunt: 1.2, commit: 0.7 },
+  expert: { interval: 1.2, maxAttacks: 4, reserve: 0.12, incomeMul: 1.25, armyMul: 1.2, aggression: 1.2, blunder: 0, idle: 0, hunt: 1.4, commit: 0.8 },
 }

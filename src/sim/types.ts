@@ -1,24 +1,19 @@
+import type { MinHeap } from './path'
+
 export type Difficulty = 'easy' | 'normal' | 'hard' | 'expert'
+export type BuildingType = 'city' | 'factory' | 'port' | 'post'
+export const BUILDING_TYPES: BuildingType[] = ['city', 'factory', 'port', 'post']
 
 export interface MatchConfig {
-  mapId: string
-  /** drives the random world and every AI roll */
+  worldId: string
+  /** drives the random world, country placement and every AI roll */
   seed: number
-  startTerritory: number
+  startX: number
+  startY: number
+  playerName: string
   aiCount: number
   difficulty: Difficulty
   speed: number
-}
-
-export interface TerritoryState {
-  /** empire id, -1 = unclaimed */
-  owner: number
-  pop: number
-  /** population cap before cities */
-  basePop: number
-  garrison: number
-  cities: number
-  fort: number
 }
 
 export interface Empire {
@@ -27,62 +22,135 @@ export interface Empire {
   color: string
   isPlayer: boolean
   alive: boolean
-  money: number
-  army: number
+  gold: number
+  troops: number
+  pop: number
+  maxPop: number
+  troopCap: number
+  /** gold per second, net of upkeep (refreshed every step) */
+  income: number
+  railBoost: number
+  pixels: number
+  sx: number
+  sy: number
+  /** owned pixels that touch a pixel of another owner (or water) */
+  edge: number[]
   incomeMul: number
   armyMul: number
   thinkAt: number
-  /** last empire that invaded us, and when */
   hitBy: number
   hitAt: number
+  counts: Record<BuildingType, number>
 }
 
-export interface Invasion {
+export interface Building {
   id: number
+  type: BuildingType
+  owner: number
+  x: number
+  y: number
+  t0: number
+  /** defence post state */
+  nextShot: number
+  threatT: number
+  threatX: number
+  threatY: number
+  /** port state */
+  nextShip: number
+}
+
+export interface Rail {
+  id: number
+  owner: number
+  a: number
+  b: number
+  /** flat x,y polyline in world pixels */
+  pts: number[]
+  len: number
+  t0: number
+  dur: number
+  broken: boolean
+}
+
+export interface Ship {
+  id: number
+  owner: number
+  from: number
+  to: number
+  route: number[]
+  len: number
+  dist: number
+  x: number
+  y: number
+  angle: number
+}
+
+export interface Attack {
+  id: number
+  /** empire id */
   attacker: number
+  /** empire id, -1 = unclaimed land */
   target: number
   troops: number
-  /** defender garrison when the fight began, for progress display */
-  defStart: number
-  /** own territory the army marches from (visual) */
-  from: number
-  sea: boolean
+  startTroops: number
+  captured: number
+  fx: number
+  fy: number
+  acc: number
+  amphibious: boolean
+  /** last pixel taken, where the front currently is */
+  lx: number
+  ly: number
+  /* runtime only (rebuilt on load) */
+  heap?: MinHeap
+  queued?: Set<number>
+  beach?: Set<number>
+  reseedAt?: number
 }
 
-export type GameEventKind = 'invade' | 'conquer' | 'repelled' | 'eliminated' | 'victory'
+export type GameEventKind = 'attack' | 'attackEnd' | 'eliminated' | 'victory' | 'trade' | 'built'
 
 export interface GameEvent {
   seq: number
   t: number
   kind: GameEventKind
-  /** acting empire */
   a: number
-  /** other empire, -1 = none / unclaimed */
   b: number
-  territory: number
+  /** gold for trade, building type index for built */
+  n: number
 }
 
+export type Fx =
+  | { k: 'shot'; x0: number; y0: number; x1: number; y1: number; c: number }
+
 export interface GameState {
-  mapId: string
+  worldId: string
   config: MatchConfig
   time: number
   rng: number
   nextId: number
   nextSeq: number
-  territories: TerritoryState[]
+  /** empire id + 1 per pixel, 0 = unclaimed or water */
+  owner: Uint8Array
+  edgePos: Int32Array
   empires: Empire[]
-  invasions: Invasion[]
+  attacks: Attack[]
+  buildings: Building[]
+  /** runtime index: defence posts per empire */
+  postsBy: Building[][]
+  rails: Rail[]
+  ships: Ship[]
   events: GameEvent[]
+  /** transient visual effects, drained by the renderer */
+  fx: Fx[]
+  /** pixels whose owner changed since the renderer last looked */
+  changed: number[]
+  fullRepaint: boolean
   over: boolean
   winner: number
 }
 
 export interface EmpireStats {
-  territories: number
-  cells: number
+  pixels: number
   share: number
-  pop: number
-  maxPop: number
-  income: number
-  garrison: number
 }

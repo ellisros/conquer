@@ -1,144 +1,235 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { buildFromRaw, buildMap } from '../maps/build'
-import { generateWorld } from '../maps/generate'
-import type { MapRaw } from '../maps/types'
-import { buildCity, invade, retreat } from './actions'
-import { cityCost } from './balance'
-import { computeStats } from './stats'
+import { generateWorld } from '../world/generate'
+import type { WorldRaw } from '../world/types'
+import { buildFromRaw, prepareWorld } from '../world/world'
+import { startAttack, retreat } from './attacks'
+import { B, captureRate } from './balance'
+import { canPlace, placeBuilding } from './buildings'
+import { deserialize, serialize } from './save'
 import { createGame } from './state'
 import { step } from './step'
-import type { MatchConfig } from './types'
+import { setOwner } from './territory'
+import type { GameState, MatchConfig } from './types'
 
-/** Tiny test map from ASCII rows: digits are territory ids + 1... letters a-z = ids 0..25, '.' = water. */
-function ascii(rows: string[]) {
-  const h = rows.length, w = rows[0].length
-  const grid = new Uint16Array(w * h)
-  let max = 0
-  rows.forEach((r, y) => [...r].forEach((c, x) => {
-    if (c !== '.') { const v = c.charCodeAt(0) - 96; grid[y * w + x] = v; max = Math.max(max, v) }
-  }))
-  return buildMap('t', 'T', w, h, grid, Array.from({ length: max }, (_, i) => String.fromCharCode(65 + i)))
+/** Land everywhere except a channel of water between x=lo..hi (if given). */
+function flatWorld(w = 300, h = 160, channel?: [number, number]) {
+  const land = new Uint8Array(w * h).fill(1)
+  if (channel) for (let y = 0; y < h; y++) for (let x = channel[0]; x < channel[1]; x++) land[y * w + x] = 0
+  return prepareWorld('t', 'T', w, h, land, () => 0)
 }
 
-const cfg = (over: Partial<MatchConfig> = {}): MatchConfig => ({ mapId: 't', seed: 7, startTerritory: 0, aiCount: 1, difficulty: 'normal', speed: 1, ...over })
+const cfg = (over: Partial<MatchConfig> = {}): MatchConfig => ({ worldId: 't', seed: 7, startX: 40, startY: 80, playerName: 'Tester', aiCount: 1, difficulty: 'normal', speed: 1, ...over })
 
-describe('map builder', () => {
-  const m = ascii(['aabbcc', 'aabbcc', '......', 'dd....'])
-  it('finds land neighbours', () => {
-    expect(m.territories[0].neighbours.some((n) => n.id === 2 && !n.sea)).toBe(false)
-  })
-  it('links separated islands by sea and keeps the map connected', () => {
-    expect(m.territories[3].neighbours.length).toBeGreaterThan(0)
-    expect(m.territories[3].neighbours.every((n) => n.sea)).toBe(true)
-  })
-})
-
-describe('real maps', () => {
-  for (const id of ['earth', 'europe', 'north-america', 'asia']) {
-    it(`${id} is fully connected with plausible borders`, () => {
-      const raw = JSON.parse(readFileSync(`src/data/maps/${id}.json`, 'utf8')) as MapRaw
-      const map = buildFromRaw(raw)
-      const seen = new Set([0]), q = [0]
-      while (q.length) for (const l of map.territories[q.pop()!].neighbours) if (!seen.has(l.id)) { seen.add(l.id); q.push(l.id) }
-      expect(seen.size).toBe(map.territories.length)
-      if (id === 'earth') {
-        const by = (n: string) => map.territories.find((t) => t.name === n)!
-        const adj = (a: string, b: string) => by(a).neighbours.find((l) => l.id === by(b).id)
-        expect(adj('France', 'Germany')?.sea).toBe(false)
-        expect(adj('United Kingdom', 'France')).toBeTruthy()
-        expect(adj('Brazil', 'Argentina')?.sea).toBe(false)
-      }
-    })
+/** Game with two empires and hand-painted ownership: empire 0 on the left, empire 1 on the right. */
+function duel(world = flatWorld(), split = 100, gap = 0): GameState {
+  const s = createGame(world, cfg())
+  for (let p = 0; p < s.owner.length; p++) setOwner(s, world, p, 0)
+  s.buildings = []
+  s.empires.forEach((e) => { e.counts = { city: 0, factory: 0, port: 0, post: 0 } })
+  s.postsBy = s.empires.map(() => [])
+  for (let y = 0; y < world.h; y++) for (let x = 0; x < world.w; x++) {
+    const p = y * world.w + x
+    if (!world.land[p]) continue
+    if (x < split) setOwner(s, world, p, 1)
+    else if (x >= split + gap && x < split + gap + 60) setOwner(s, world, p, 2)
   }
-  it('random world is deterministic and connected', () => {
-    const a = generateWorld(42), b = generateWorld(42)
-    expect(a.territories.length).toBeGreaterThan(20)
-    expect(Array.from(a.grid)).toEqual(Array.from(b.grid))
+  s.empires[0].troops = 5000; s.empires[1].troops = 400
+  s.empires[0].gold = 5000
+  return s
+}
+
+describe('capture rate', () => {
+  it('scales with troops but never explodes', () => {
+    const [a, b, c] = [captureRate(100), captureRate(1000), captureRate(10000)]
+    expect(b).toBeGreaterThan(a * 2)
+    expect(c).toBeGreaterThan(b * 2)
+    expect(c / a).toBeLessThan(30)
+    expect(c).toBeLessThan(400)
   })
 })
 
-describe('simulation', () => {
-  const map = ascii(['aabbcc', 'aabbcc', 'aabbcc'])
-  const fresh = () => createGame(map, cfg({ aiCount: 1 }))
+describe('pixel warfare', () => {
+  const world = flatWorld()
 
-  it('economy grows over time', () => {
-    const s = fresh()
-    const m0 = s.empires[0].money
-    for (let i = 0; i < 100; i++) step(s, map)
-    expect(s.empires[0].money).toBeGreaterThan(m0)
+  it('captures pixels one by one from the border, paying troops', () => {
+    const s = duel(world)
+    const before = s.empires[0].pixels
+    const t0 = s.empires[0].troops
+    expect(startAttack(s, world, 0, 1, 2000, 120, 80).ok).toBe(true)
+    for (let i = 0; i < 30; i++) step(s, world)
+    const gained = s.empires[0].pixels - before
+    expect(gained).toBeGreaterThan(20)
+    expect(s.empires[1].pixels).toBeLessThan(60 * world.h)
+    expect(s.empires[0].troops + s.attacks[0].troops).toBeLessThan(t0)
+    // Everything captured is connected to the starting border: a column strip, never a jump.
+    for (let p = 0; p < s.owner.length; p++) if (s.owner[p] === 1 && p % world.w >= 100 && (p % world.w) > 100 + 40) throw new Error('jumped ahead of the front')
   })
 
-  it('buys cities for money and raises max population', () => {
-    const s = fresh()
-    s.empires[0].money = 1000
-    expect(buildCity(s, 0, 0).ok).toBe(true)
-    expect(s.empires[0].money).toBe(1000 - cityCost(0))
-    expect(s.territories[0].cities).toBe(1)
-    s.empires[0].money = 0
-    expect(buildCity(s, 0, 0).ok).toBe(false)
+  it('more troops capture faster', () => {
+    const gain = (troops: number) => {
+      const s = duel(world)
+      s.empires[0].troops = troops
+      s.empires[1].troops = 0
+      startAttack(s, world, 0, 1, troops)
+      for (let i = 0; i < 50; i++) step(s, world)
+      return s.empires[0].pixels - 100 * world.h
+    }
+    const slow = gain(200), fast = gain(3000)
+    expect(fast).toBeGreaterThan(slow * 2)
   })
 
-  it('rejects invasions without a border', () => {
-    const s = createGame(map, cfg({ startTerritory: 0, aiCount: 1 }))
-    const far = s.territories.findIndex((_t, i) => i !== 0 && !map.territories[0].neighbours.some((n) => n.id === i))
-    if (far >= 0) expect(invade(s, map, 0, far, 500).ok).toBe(false)
+  it('cannot attack through a third country to reach unclaimed land', () => {
+    const s = duel(world, 80, 0) // E0 | E1 | neutral
+    const r = startAttack(s, world, 0, -1, 1000)
+    expect(r.ok).toBe(false)
+    for (let i = 0; i < 40; i++) step(s, world)
+    for (let p = 0; p < s.owner.length; p++) if (p % world.w >= 140 && s.owner[p] === 1) throw new Error('captured through another country')
   })
 
-  it('a strong invasion captures a weak neutral territory', () => {
-    const s = createGame(map, cfg({ aiCount: 1 }))
-    const target = map.territories[0].neighbours[0].id
-    s.territories[target].owner = -1
-    s.territories[target].garrison = 100
-    s.empires[0].army = 2000
-    expect(invade(s, map, 0, target, 1500).ok).toBe(true)
-    for (let i = 0; i < 400 && s.invasions.length; i++) step(s, map)
-    expect(s.territories[target].owner).toBe(0)
-    expect(s.events.some((e) => e.kind === 'conquer' && e.a === 0)).toBe(true)
+  it('attackers run dry and a retreat returns troops', () => {
+    const s = duel(world)
+    s.empires[1].troops = 50000
+    startAttack(s, world, 0, 1, 300)
+    for (let i = 0; i < 400 && s.attacks.length; i++) step(s, world)
+    expect(s.attacks.length).toBe(0)
+    s.empires[0].troops = 500
+    startAttack(s, world, 0, 1, 200)
+    const id = s.attacks[0].id
+    retreat(s, id)
+    expect(s.empires[0].troops).toBeGreaterThanOrEqual(499)
+  })
+})
+
+describe('buildings', () => {
+  it('city raises max population and costs gold; spacing and ownership are enforced', () => {
+    const world = flatWorld()
+    const s = duel(world)
+    step(s, world)
+    const max0 = s.empires[0].maxPop
+    const g0 = s.empires[0].gold
+    expect(placeBuilding(s, world, 0, 'city', 50, 50).ok).toBe(true)
+    step(s, world)
+    expect(s.empires[0].maxPop).toBeGreaterThan(max0 + B.CITY_POP - 1)
+    expect(s.empires[0].gold).toBeLessThan(g0)
+    expect(canPlace(s, world, 0, 'city', 52, 51).ok).toBe(false)
+    expect(canPlace(s, world, 0, 'city', 250, 50).ok).toBe(false)
   })
 
-  it('a weak invasion is repelled and a retreat returns troops', () => {
-    const s = createGame(map, cfg({ aiCount: 1 }))
-    const target = map.territories[0].neighbours[0].id
-    s.territories[target].owner = -1
-    s.territories[target].garrison = 2000
-    s.empires[0].army = 600
-    invade(s, map, 0, target, 300)
-    for (let i = 0; i < 600 && s.invasions.length; i++) step(s, map)
-    expect(s.territories[target].owner).toBe(-1)
-    expect(s.invasions.length).toBe(0)
-    const before = s.empires[0].army
-    s.empires[0].army = 400
-    invade(s, map, 0, target, 200)
-    retreat(s, s.invasions[0].id)
-    expect(s.empires[0].army).toBeGreaterThanOrEqual(400)
-    expect(before).toBeGreaterThan(0)
+  it('ports need ocean coast', () => {
+    const world = flatWorld(400, 200, [150, 250])
+    const s = duel(world, 150)
+    expect(canPlace(s, world, 0, 'port', 20, 100).ok).toBe(false)
+    expect(canPlace(s, world, 0, 'port', 149, 100).ok).toBe(true)
   })
 
-  it('state survives JSON round-trip', () => {
-    const s = fresh()
-    for (let i = 0; i < 50; i++) step(s, map)
-    const copy = JSON.parse(JSON.stringify(s))
-    step(s, map); step(copy, map)
-    expect(copy).toEqual(JSON.parse(JSON.stringify(s)))
+  it('factories lay railroads that boost the economy once built', () => {
+    const world = flatWorld()
+    const s = duel(world)
+    placeBuilding(s, world, 0, 'city', 20, 40)
+    placeBuilding(s, world, 0, 'factory', 70, 60)
+    expect(s.rails.length).toBeGreaterThan(0)
+    for (let i = 0; i < 400; i++) step(s, world)
+    expect(s.empires[0].railBoost).toBeGreaterThan(0)
   })
+
+  it('rails cross ragged borders with holes in the territory', () => {
+    const world = flatWorld()
+    const s = duel(world)
+    for (let y = 0; y < world.h; y++) for (let x = 0; x < 100; x++) if ((x + 2 * y) % 6 === 3) setOwner(s, world, y * world.w + x, 0)
+    placeBuilding(s, world, 0, 'city', 20, 40)
+    placeBuilding(s, world, 0, 'factory', 70, 60)
+    expect(s.rails.length).toBe(1)
+    for (let i = 0; i < 400; i++) step(s, world)
+    expect(s.rails[0]?.broken).toBe(false)
+    expect(s.empires[0].railBoost).toBeGreaterThan(0)
+  })
+
+  it('defence posts raise capture cost and fire back with visible shots', () => {
+    const world = flatWorld()
+    const base = (post: boolean) => {
+      const s = duel(world)
+      s.empires[1].troops = 600
+      if (post) placeBuilding(s, world, 1, 'post', 130, 80, true)
+      s.empires[0].troops = 600
+      startAttack(s, world, 0, 1, 600, 140, 80)
+      let shots = 0
+      for (let i = 0; i < 120; i++) { step(s, world); shots += s.fx.filter((f) => f.k === 'shot').length; s.fx.length = 0 }
+      return { gain: s.empires[0].pixels - 100 * world.h, shots }
+    }
+    const open = base(false), guarded = base(true)
+    expect(guarded.shots).toBeGreaterThan(0)
+    expect(guarded.gain).toBeLessThan(open.gain)
+  })
+
+  it('trade ships sail between ports and pay gold on arrival', () => {
+    const world = flatWorld(400, 200, [100, 250])
+    const s = createGame(world, cfg())
+    for (let p = 0; p < s.owner.length; p++) setOwner(s, world, p, 0)
+    for (let y = 0; y < 200; y++) for (let x = 0; x < 400; x++) {
+      if (!world.land[y * 400 + x]) continue
+      if ((x >= 40 && x < 100) || (x >= 250 && x < 290)) setOwner(s, world, y * 400 + x, x < 100 ? 1 : 2)
+    }
+    s.buildings = []
+    s.empires.forEach((e) => { e.counts = { city: 0, factory: 0, port: 0, post: 0 } })
+    expect(placeBuilding(s, world, 0, 'port', 99, 100, true).ok).toBe(true)
+    expect(placeBuilding(s, world, 1, 'port', 250, 100, true).ok).toBe(true)
+    let sailed = false
+    const g0 = s.empires[0].gold
+    for (let i = 0; i < 2500; i++) { step(s, world); if (s.ships.length) sailed = true }
+    expect(sailed).toBe(true)
+    expect(s.events.some((e) => e.kind === 'trade')).toBe(true)
+    expect(s.empires[0].gold).toBeGreaterThan(g0)
+  })
+})
+
+describe('saves', () => {
+  it('round-trips ownership, buildings and attacks', () => {
+    const world = flatWorld()
+    const s = duel(world)
+    placeBuilding(s, world, 0, 'city', 30, 30)
+    startAttack(s, world, 0, 1, 1000, 120, 80)
+    for (let i = 0; i < 20; i++) step(s, world)
+    const copy = deserialize(JSON.parse(JSON.stringify(serialize(s))), world)
+    expect(Array.from(copy.owner)).toEqual(Array.from(s.owner))
+    expect(copy.empires[0].pixels).toBe(s.empires[0].pixels)
+    expect(copy.empires[0].edge.length).toBe(s.empires[0].edge.length)
+    expect(copy.buildings.length).toBe(1)
+    for (let i = 0; i < 20; i++) step(copy, world)
+    expect(copy.empires[0].pixels).toBeGreaterThan(s.empires[0].pixels - 1)
+  })
+})
+
+describe('worlds', () => {
+  it('earth is 2064x1090 with plenty of land and several landmasses', () => {
+    const w = buildFromRaw(JSON.parse(readFileSync('src/data/worlds/earth.json', 'utf8')) as WorldRaw)
+    expect(w.w).toBe(2064)
+    expect(w.h).toBe(1090)
+    expect(w.landCount).toBeGreaterThan(300000)
+    expect(w.masses.filter((m) => m.size > 20000).length).toBeGreaterThanOrEqual(4)
+    expect(w.nav.some((v) => v === 1)).toBe(true)
+  })
+  it('random world is deterministic', () => {
+    const a = generateWorld(42), b = generateWorld(42)
+    expect(a.landCount).toBeGreaterThan(200000)
+    expect(a.landCount).toBe(b.landCount)
+  }, 30000)
 })
 
 describe('AI', () => {
-  it('plays a full match on Earth: expands, builds, fights, and the match resolves', () => {
-    const raw = JSON.parse(readFileSync('src/data/maps/europe.json', 'utf8')) as MapRaw
-    const map = buildFromRaw(raw)
-    const s = createGame(map, cfg({ mapId: 'europe', startTerritory: 5, aiCount: 10, difficulty: 'hard' }))
-    s.empires[0].thinkAt = 1 // let the "player" be AI-driven too
+  it('fictional countries start small, spread out, and then expand, build and fight', () => {
+    const world = buildFromRaw(JSON.parse(readFileSync('src/data/worlds/earth.json', 'utf8')) as WorldRaw)
+    const s = createGame(world, cfg({ worldId: 'earth', startX: 1000, startY: 300, aiCount: 12, difficulty: 'hard' }))
+    const startLand = s.empires.reduce((a, e) => a + e.pixels, 0)
+    expect(startLand / world.landCount).toBeLessThan(0.05)
+    expect(new Set(s.empires.map((e) => e.name)).size).toBe(13)
     s.empires[0].isPlayer = false
-    let conquests = 0
-    for (let i = 0; i < 60 * 60 * 10 && !s.over; i++) step(s, map)
-    conquests = s.events.filter((e) => e.kind === 'conquer').length
-    const stats = computeStats(s, map)
-    const cities = s.territories.reduce((a, t) => a + t.cities, 0)
-    console.log('europe hard', { over: s.over, time: Math.round(s.time), winner: s.winner, conquests, cities, shares: stats.map((x) => +x.share.toFixed(2)) })
-    expect(cities).toBeGreaterThan(5)
-    expect(s.invasions.length).toBeGreaterThanOrEqual(0)
-    expect(stats.some((x) => x.territories > 3)).toBe(true)
+    s.empires[0].thinkAt = 1
+    const t = Date.now()
+    for (let i = 0; i < 6000 && !s.over; i++) step(s, world)
+    const owned = s.empires.reduce((a, e) => a + e.pixels, 0)
+    console.log('AI match', { ms: Date.now() - t, time: Math.round(s.time), over: s.over, grown: +(owned / startLand).toFixed(1), buildings: s.buildings.length, rails: s.rails.length, shares: s.empires.map((e) => +(e.pixels / world.landCount).toFixed(3)) })
+    expect(owned).toBeGreaterThan(startLand * 2)
+    expect(s.buildings.length).toBeGreaterThan(13)
   }, 120000)
 })

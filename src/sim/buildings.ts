@@ -1,0 +1,125 @@
+import type { World } from '../world/types'
+import { NAV_CELL } from '../world/types'
+import type { ActionResult } from './attacks'
+import { B, BUILDINGS, buildingCost } from './balance'
+import { pushEvent, pushFx } from './events'
+import { connectRails } from './rails'
+import { draw } from './rng'
+import { N8, inBounds, isCoastal, setOwner } from './territory'
+import { BUILDING_TYPES, type Building, type BuildingType, type GameState } from './types'
+
+export function reindexBuildings(s: GameState) {
+  s.postsBy = s.empires.map(() => [])
+  for (const e of s.empires) e.counts = { city: 0, factory: 0, port: 0, post: 0 }
+  for (const b of s.buildings) {
+    s.empires[b.owner].counts[b.type]++
+    if (b.type === 'post') s.postsBy[b.owner].push(b)
+  }
+}
+
+export const costFor = (s: GameState, empire: number, type: BuildingType) => buildingCost(type, s.empires[empire].counts[type])
+
+/** Open-ocean cell near a coastal pixel, if any (ports need real sea access). */
+export function oceanCellNear(w: World, x: number, y: number, radius = 3): number {
+  const cx = (x / NAV_CELL) | 0, cy = (y / NAV_CELL) | 0
+  let best = -1, bd = Infinity
+  for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
+    const nx = cx + dx, ny = cy + dy
+    if (nx < 0 || ny < 0 || nx >= w.navW || ny >= w.navH) continue
+    const c = ny * w.navW + nx
+    if (w.nav[c] && dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; best = c }
+  }
+  return best
+}
+
+export function canPlace(s: GameState, w: World, empire: number, type: BuildingType, x: number, y: number): ActionResult {
+  if (!inBounds(w, x, y) || !w.land[y * w.w + x]) return { ok: false, reason: 'Must be placed on land' }
+  if (s.owner[y * w.w + x] !== empire + 1) return { ok: false, reason: 'Must be placed on your territory' }
+  for (const b of s.buildings) if ((b.x - x) ** 2 + (b.y - y) ** 2 < B.MIN_SPACING ** 2) return { ok: false, reason: 'Too close to another building' }
+  if (type === 'port' && (!isCoastal(w, x, y) || oceanCellNear(w, x, y) < 0)) return { ok: false, reason: 'Ports need an ocean coast' }
+  return { ok: true }
+}
+
+export function placeBuilding(s: GameState, w: World, empire: number, type: BuildingType, x: number, y: number, free = false): ActionResult {
+  const e = s.empires[empire]
+  if (s.over) return { ok: false, reason: 'Match is over' }
+  const ok = canPlace(s, w, empire, type, x, y)
+  if (!ok.ok) return ok
+  const cost = costFor(s, empire, type)
+  if (!free) {
+    if (e.gold < cost) return { ok: false, reason: 'Not enough gold' }
+    e.gold -= cost
+  }
+  const b: Building = { id: s.nextId++, type, owner: empire, x, y, t0: s.time, nextShot: s.time + 1, threatT: -1e9, threatX: x, threatY: y, nextShip: s.time + 4 + draw(s) * B.PORT_SHIP_INTERVAL }
+  s.buildings.push(b)
+  reindexBuildings(s)
+  if (type !== 'post') connectRails(s, w, b)
+  pushEvent(s, 'built', empire, -1, BUILDING_TYPES.indexOf(type))
+  return { ok: true }
+}
+
+export function demolish(s: GameState, empire: number, id: number): ActionResult {
+  const k = s.buildings.findIndex((b) => b.id === id)
+  if (k < 0 || s.buildings[k].owner !== empire) return { ok: false, reason: 'Not your building' }
+  const b = s.buildings[k]
+  const e = s.empires[empire]
+  e.gold += Math.round(buildingCost(b.type, Math.max(0, e.counts[b.type] - 1)) * B.DEMOLISH_REFUND)
+  removeBuilding(s, id)
+  return { ok: true }
+}
+
+export function removeBuilding(s: GameState, id: number) {
+  s.buildings = s.buildings.filter((b) => b.id !== id)
+  s.rails = s.rails.filter((r) => r.a !== id && r.b !== id)
+  s.ships = s.ships.filter((sh) => sh.from !== id && sh.to !== id)
+  reindexBuildings(s)
+}
+
+export function buildingAt(s: GameState, x: number, y: number, slack = 3): Building | null {
+  let best: Building | null = null, bd = slack * slack
+  for (const b of s.buildings) {
+    const d = (b.x - x) ** 2 + (b.y - y) ** 2
+    if (d <= bd) { bd = d; best = b }
+  }
+  return best
+}
+
+/** Defence posts fire on enemy pixels that border their owner's land inside their radius. */
+export function stepPosts(s: GameState, w: World) {
+  for (const post of s.buildings) {
+    if (post.type !== 'post' || s.time < post.nextShot || s.time - post.threatT > 4) continue
+    post.nextShot = s.time + B.POST_INTERVAL
+    const me = s.empires[post.owner]
+    if (me.troops < B.POST_SHOT_COST) continue
+    const R = B.POST_RADIUS
+    // Gather enemy pixels near the threat that touch our land.
+    const cand: number[] = []
+    const r = 7
+    for (let y = post.threatY - r; y <= post.threatY + r; y++) for (let x = post.threatX - r; x <= post.threatX + r; x++) {
+      if (!inBounds(w, x, y) || (x - post.x) ** 2 + (y - post.y) ** 2 > R * R) continue
+      const p = y * w.w + x
+      const o = s.owner[p]
+      if (!o || o === post.owner + 1 || !w.land[p]) continue
+      for (const [dx, dy] of N8) {
+        const nx = x + dx, ny = y + dy
+        if (inBounds(w, nx, ny) && s.owner[ny * w.w + nx] === post.owner + 1) { cand.push(p); break }
+      }
+    }
+    if (!cand.length) continue
+    // Neighbouring posts that can also reach the threat add firepower.
+    const helpers = s.postsBy[post.owner].filter((q) => q !== post && (q.x - post.threatX) ** 2 + (q.y - post.threatY) ** 2 <= (R * 1.6) ** 2).length
+    const shots = Math.min(cand.length, B.POST_SHOTS + helpers * 2)
+    for (let i = 0; i < shots; i++) {
+      const k = Math.floor(draw(s) * cand.length)
+      const p = cand.splice(k, 1)[0]
+      const x = p % w.w, y = (p / w.w) | 0
+      const victim = s.owner[p] - 1
+      if (s.owner[p] === 0 || victim === post.owner) continue
+      me.troops -= B.POST_SHOT_COST
+      setOwner(s, w, p, post.owner + 1)
+      pushFx(s, { k: 'shot', x0: post.x, y0: post.y, x1: x, y1: y, c: post.owner })
+    }
+  }
+}
+
+export { BUILDINGS }

@@ -1,17 +1,19 @@
+import { deserialize, serialize, type SavedGame } from '../sim/save'
 import type { GameState } from '../sim/types'
+import type { World } from '../world/types'
 
-const KEY = 'conquer.save.v1'
-const SETUP_KEY = 'conquer.setup.v1'
+const KEY = 'conquer.save.v2'
+const SETUP_KEY = 'conquer.setup.v2'
 
 export interface SaveFile {
-  v: 1
+  v: 2
   savedAt: number
-  state: GameState
+  game: SavedGame
 }
 
 export function writeSave(state: GameState): boolean {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ v: 1, savedAt: Date.now(), state } satisfies SaveFile))
+    localStorage.setItem(KEY, JSON.stringify({ v: 2, savedAt: Date.now(), game: serialize(state) } satisfies SaveFile))
     return true
   } catch {
     return false
@@ -23,11 +25,13 @@ export function readSave(): SaveFile | null {
     const raw = localStorage.getItem(KEY)
     if (!raw) return null
     const f = JSON.parse(raw) as SaveFile
-    return f.v === 1 && f.state?.territories ? f : null
+    return f.v === 2 && f.game?.ownerRle ? f : null
   } catch {
     return null
   }
 }
+
+export const restore = (f: SaveFile, world: World) => deserialize(f.game, world)
 
 export function clearSave() {
   localStorage.removeItem(KEY)

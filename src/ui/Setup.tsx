@@ -1,14 +1,14 @@
 import { ArrowLeft, Dices, Play, Shuffle } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { readSetup, writeSetup } from '../game/saves'
-import { MAPS, loadMap } from '../maps'
-import type { MapData } from '../maps/types'
-import { MapView, type Scene } from '../render/mapView'
+import { PixelView, type Scene } from '../render/pixelView'
 import { AI } from '../sim/balance'
-import { PLAYER_COLOR, maxAi } from '../sim/state'
+import { maxAi, nearestLand } from '../sim/state'
 import type { Difficulty, MatchConfig } from '../sim/types'
+import { MAPS, loadWorld } from '../world'
+import type { World } from '../world/types'
 
-interface Settings { mapId: string; aiCount: number; difficulty: Difficulty; speed: number; seed: number }
+interface Settings { worldId: string; aiCount: number; difficulty: Difficulty; speed: number; seed: number; playerName: string }
 
 const DIFFS: { id: Difficulty; blurb: string }[] = [
   { id: 'easy', blurb: 'Slow, forgiving rivals' },
@@ -19,58 +19,60 @@ const DIFFS: { id: Difficulty; blurb: string }[] = [
 
 const rand = () => Math.floor(Math.random() * 1e9)
 
+function randomLand(w: World): { x: number; y: number } {
+  const m = w.masses.filter((o) => o.size >= 3000)
+  const mass = m[Math.floor(Math.random() * m.length)] ?? w.masses[0]
+  const p = mass.samples[Math.floor(Math.random() * mass.samples.length)]
+  return { x: p % w.w, y: (p / w.w) | 0 }
+}
+
 export function Setup({ onBack, onStart }: { onBack: () => void; onStart: (c: MatchConfig) => void }) {
   const saved = useMemo(() => readSetup<Settings>(), [])
-  const [mapId, setMapId] = useState(MAPS.some((m) => m.id === saved.mapId) ? saved.mapId! : 'earth')
+  const [worldId, setWorldId] = useState(MAPS.some((m) => m.id === saved.worldId) ? saved.worldId! : 'earth')
   const [aiCount, setAi] = useState(saved.aiCount ?? 12)
   const [difficulty, setDiff] = useState<Difficulty>(saved.difficulty ?? 'normal')
   const [speed, setSpeed] = useState(saved.speed ?? 2)
   const [seed, setSeed] = useState(saved.seed ?? rand())
-  const [map, setMap] = useState<MapData | null>(null)
-  const [start, setStart] = useState(-1)
-  const [tip, setTip] = useState<{ tid: number; x: number; y: number } | null>(null)
+  const [name, setName] = useState(saved.playerName ?? '')
+  const [world, setWorld] = useState<World | null>(null)
+  const [start, setStart] = useState<{ x: number; y: number } | null>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const scene = useRef<Scene | null>(null)
 
   useEffect(() => {
     let dead = false
-    setMap(null)
-    loadMap(mapId, seed).then((m) => {
+    setWorld(null)
+    loadWorld(worldId, seed).then((w) => {
       if (dead) return
-      setMap(m)
-      setStart(Math.floor(Math.random() * m.territories.length))
-      setAi((a) => Math.min(a, maxAi(m)))
+      setWorld(w)
+      setStart(randomLand(w))
+      setAi((a) => Math.min(a, maxAi(w)))
     })
     return () => { dead = true }
-  }, [mapId, seed])
+  }, [worldId, seed])
 
-  // The map view lives as long as the loaded map.
   useEffect(() => {
-    if (!map || !canvas.current) return
-    const s: Scene = { map, state: null, ownerColor: (t) => (t === s.selected ? PLAYER_COLOR : null), selected: -1, hover: -1 }
+    if (!world || !canvas.current) return
+    const s: Scene = { world, state: null, playerId: 0, selectedBuilding: -1, highlightEmpire: -1, placing: null, focus: null }
     scene.current = s
-    const view = new MapView(canvas.current, s)
+    const view = new PixelView(canvas.current, s)
     view.handlers = {
-      onHover: (tid, x, y) => { s.hover = tid; setTip(tid >= 0 ? { tid, x, y } : null) },
-      onClick: (tid) => { if (tid >= 0) setStart(tid) },
+      onClick: (x, y) => {
+        if (x < 0) return
+        const p = nearestLand(world, x, y)
+        if (p >= 0) setStart({ x: p % world.w, y: (p / world.w) | 0 })
+      },
     }
     return () => view.destroy()
-  }, [map])
+  }, [world])
 
-  useEffect(() => {
-    if (scene.current) scene.current.selected = start
-  }, [start, map])
+  useEffect(() => { if (scene.current) scene.current.focus = start }, [start, world])
 
   const go = () => {
-    if (!map || start < 0) return
-    writeSetup({ mapId, aiCount, difficulty, speed, seed })
-    onStart({ mapId, seed, startTerritory: start, aiCount, difficulty, speed })
+    if (!world || !start) return
+    writeSetup({ worldId, aiCount, difficulty, speed, seed, playerName: name })
+    onStart({ worldId, seed, startX: start.x, startY: start.y, playerName: name.trim(), aiCount, difficulty, speed })
   }
-
-  const sorted = useMemo(() => (map ? [...map.territories].sort((a, b) => a.name.localeCompare(b.name)) : []), [map])
-  const hovered = tip && map ? map.territories[tip.tid] : null
-  const crowd = hovered ? hovered.neighbours.length : 0
-  const cur = map && start >= 0 ? map.territories[start] : null
 
   return (
     <div className="flex h-full w-full flex-col bg-ink md:flex-row">
@@ -80,33 +82,31 @@ export function Setup({ onBack, onStart }: { onBack: () => void; onStart: (c: Ma
           <h2 className="text-xl font-black tracking-wide">MATCH SETUP</h2>
         </div>
 
-        <Section title="Map">
+        <Section title="Your country">
+          <input className="w-full rounded-md border border-edge bg-panel2 px-3 py-2 text-sm font-bold outline-none focus:border-gold" maxLength={20} placeholder="Random name" value={name} onChange={(e) => setName(e.target.value)} style={{ userSelect: 'text' }} />
+        </Section>
+
+        <Section title="World">
           <div className="grid grid-cols-1 gap-2">
             {MAPS.map((m) => (
-              <button key={m.id} className="chip flex items-center justify-between text-left" data-on={m.id === mapId} onClick={() => setMapId(m.id)}>
+              <button key={m.id} className="chip flex items-center justify-between text-left" data-on={m.id === worldId} onClick={() => setWorldId(m.id)}>
                 <span>{m.name.toUpperCase()}</span>
                 <span className="muted text-[0.62rem] font-semibold normal-case tracking-normal">{m.blurb}</span>
               </button>
             ))}
           </div>
-          {mapId === 'random' && (
-            <button className="btn mt-2 w-full" onClick={() => setSeed(rand())}><Dices size={16} /> New world</button>
-          )}
+          {worldId === 'random' && <button className="btn mt-2 w-full" onClick={() => setSeed(rand())}><Dices size={16} /> New world</button>}
         </Section>
 
-        <Section title={`Starting country${cur ? ` · ${cur.name}` : ''}`}>
-          <div className="flex gap-2">
-            <select className="min-w-0 flex-1 rounded-md border border-edge bg-panel2 px-2 py-2 text-sm font-bold" value={start} onChange={(e) => setStart(+e.target.value)}>
-              {sorted.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-            <button className="btn px-3" title="Random country" onClick={() => map && setStart(Math.floor(Math.random() * map.territories.length))}><Shuffle size={16} /></button>
+        <Section title="Starting position">
+          <div className="flex items-center gap-2">
+            <p className="muted flex-1 text-[0.7rem]">Click anywhere on land to place your capital. Everyone starts small; most land is unclaimed.</p>
+            <button className="btn px-3" title="Random spot" onClick={() => world && setStart(randomLand(world))}><Shuffle size={16} /></button>
           </div>
-          <p className="muted mt-1.5 text-[0.68rem]">…or click any country on the map.</p>
         </Section>
 
-        <Section title={`AI opponents · ${aiCount}`}>
-          <input type="range" min={1} max={map ? maxAi(map) : 12} value={aiCount} onChange={(e) => setAi(+e.target.value)} className="w-full" />
-          <p className="muted text-[0.68rem]">The rest of the map starts unclaimed.</p>
+        <Section title={`AI countries · ${aiCount}`}>
+          <input type="range" min={1} max={world ? maxAi(world) : 12} value={aiCount} onChange={(e) => setAi(+e.target.value)} className="w-full" />
         </Section>
 
         <Section title="AI difficulty">
@@ -122,21 +122,14 @@ export function Setup({ onBack, onStart }: { onBack: () => void; onStart: (c: Ma
           </div>
         </Section>
 
-        <button className="btn btn-gold mt-auto py-4 text-base" disabled={!map || start < 0} onClick={go}>
+        <button className="btn btn-gold mt-auto py-4 text-base" disabled={!world || !start} onClick={go}>
           <Play size={18} fill="currentColor" /> Start match
         </button>
       </aside>
 
       <main className="relative order-1 min-h-0 flex-1 md:order-2">
         <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
-        {!map && <div className="absolute inset-0 grid place-items-center"><span className="label animate-pulse">Loading map…</span></div>}
-        {hovered && tip && (
-          <div className="pointer-events-none fixed z-20 rounded-md border border-edge bg-[#201f23] px-4 py-3 shadow-xl" style={{ left: Math.min(tip.x + 16, window.innerWidth - 280), top: tip.y + 16 }}>
-            <div className="text-sm font-black">{hovered.name} <span className="text-mute">•</span> Unclaimed</div>
-            <div className="mt-1 text-xs font-bold text-orange-300">Neighbours {crowd} nearby {crowd >= 6 ? '• crowded start' : crowd <= 2 ? '• quiet start' : '• balanced start'}</div>
-            <div className="mt-1 text-xs font-bold text-gold">Click to place your capital here</div>
-          </div>
-        )}
+        {!world && <div className="absolute inset-0 grid place-items-center"><span className="label animate-pulse">Loading world…</span></div>}
       </main>
     </div>
   )
