@@ -23,17 +23,20 @@ export const B = {
   HIRE_PRICE: 0.6,
   HIRE_CEILING: 0.75,
 
-  // pixel warfare: capture speed in pixels/second = RATE_COEF * troops^RATE_EXP
-  RATE_COEF: 1.2,
-  RATE_EXP: 0.55,
+  // pixel warfare: capture speed in pixels/second = RATE_COEF * troops^RATE_EXP (x ENEMY_SPEED when fighting)
+  RATE_COEF: 2.6,
+  RATE_EXP: 0.48,
+  /** taking defended land is slower than settling empty land: wars last long enough to answer */
+  ENEMY_SPEED: 0.4,
   NEUTRAL_COST: 0.9,
   ENEMY_COST: 3.2,
   /** troops lost per captured pixel scale with the defender's troop density */
-  DENSITY_COST: 1.2,
-  KILL_RATIO: 0.7,
+  DENSITY_COST: 2.4,
+  KILL_RATIO: 0.5,
   MIN_ATTACK: 20,
   AI_GRACE: 30,
-  FOCUS_PULL: 0.5,
+  /** how hard an attack on a country leans toward the clicked point (expansion into free land never does) */
+  FOCUS_PULL: 0.06,
   /** troop boats: speed (px/s), how many at once (+1 per port), landing cost multiplier */
   BOAT_SPEED: 38,
   BOATS_BASE: 2,
@@ -107,7 +110,7 @@ export const BUILDINGS: Record<BuildingType, BuildingInfo> = {
 export const buildingCost = (type: BuildingType, owned: number) => Math.round(BUILDINGS[type].base * BUILDINGS[type].growth ** owned)
 
 /** Pixels per second a force of this size can capture. */
-export const captureRate = (troops: number) => B.RATE_COEF * Math.max(0, troops) ** B.RATE_EXP
+export const captureRate = (troops: number, enemy = false) => B.RATE_COEF * Math.max(0, troops) ** B.RATE_EXP * (enemy ? B.ENEMY_SPEED : 1)
 
 export interface AiProfile {
   interval: number
@@ -129,11 +132,15 @@ export interface AiProfile {
   gang: number
   /** seconds before this AI may attack the player (time to learn the ropes) */
   peace: number
+  /** troop cost multiplier for AIs taking the player's land (home advantage) */
+  playerDefence: number
+  /** most AIs that may be attacking the player at the same time */
+  pile: number
 }
 
 export const AI: Record<Difficulty, AiProfile> = {
-  easy: { interval: 4, maxAttacks: 1, reserve: 0.4, incomeMul: 0.85, armyMul: 0.9, aggression: 0.5, blunder: 0.35, idle: 0.3, hunt: 0.8, commit: 0.35, trigger: 0.8, minRatio: 2, gang: 1, peace: 150 },
-  normal: { interval: 2.5, maxAttacks: 2, reserve: 0.3, incomeMul: 1, armyMul: 1, aggression: 0.8, blunder: 0.15, idle: 0.1, hunt: 1, commit: 0.45, trigger: 0.6, minRatio: 1.4, gang: 1.3, peace: 90 },
-  hard: { interval: 1.6, maxAttacks: 3, reserve: 0.2, incomeMul: 1.1, armyMul: 1.1, aggression: 1, blunder: 0.06, idle: 0, hunt: 1.25, commit: 0.55, trigger: 0.5, minRatio: 1.15, gang: 1.6, peace: 60 },
-  expert: { interval: 1, maxAttacks: 4, reserve: 0.12, incomeMul: 1.25, armyMul: 1.2, aggression: 1.2, blunder: 0, idle: 0, hunt: 1.5, commit: 0.6, trigger: 0.45, minRatio: 1, gang: 2, peace: 30 },
+  easy: { interval: 4, maxAttacks: 1, reserve: 0.4, incomeMul: 0.75, armyMul: 0.8, aggression: 0.4, blunder: 0.35, idle: 0.3, hunt: 0.4, commit: 0.35, trigger: 0.8, minRatio: 2.6, gang: 1, peace: 200, playerDefence: 1.5, pile: 1 },
+  normal: { interval: 2.5, maxAttacks: 2, reserve: 0.3, incomeMul: 0.95, armyMul: 0.95, aggression: 0.65, blunder: 0.15, idle: 0.1, hunt: 0.6, commit: 0.45, trigger: 0.65, minRatio: 1.8, gang: 1.3, peace: 120, playerDefence: 1.25, pile: 2 },
+  hard: { interval: 1.6, maxAttacks: 3, reserve: 0.2, incomeMul: 1.1, armyMul: 1.1, aggression: 0.9, blunder: 0.06, idle: 0, hunt: 1, commit: 0.55, trigger: 0.55, minRatio: 1.3, gang: 1.6, peace: 75, playerDefence: 1.1, pile: 3 },
+  expert: { interval: 1, maxAttacks: 4, reserve: 0.12, incomeMul: 1.25, armyMul: 1.2, aggression: 1.2, blunder: 0, idle: 0, hunt: 1.5, commit: 0.6, trigger: 0.45, minRatio: 1, gang: 2, peace: 30, playerDefence: 1, pile: 99 },
 }

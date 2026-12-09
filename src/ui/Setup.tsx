@@ -11,8 +11,8 @@ import type { World } from '../world/types'
 interface Settings { worldId: string; aiCount: number; difficulty: Difficulty; speed: number; seed: number }
 
 const DIFFS: { id: Difficulty; blurb: string }[] = [
-  { id: 'easy', blurb: 'Slow, forgiving rivals' },
-  { id: 'normal', blurb: 'A fair fight' },
+  { id: 'easy', blurb: 'Slow, forgiving rivals; your land is very hard to take' },
+  { id: 'normal', blurb: 'A fair fight with a home advantage' },
   { id: 'hard', blurb: 'Fast, focused, bonus income' },
   { id: 'expert', blurb: 'Ruthless and hunts you down' },
 ]

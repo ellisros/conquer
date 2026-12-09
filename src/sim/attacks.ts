@@ -1,5 +1,5 @@
 import type { World } from '../world/types'
-import { B, captureRate } from './balance'
+import { AI, B, captureRate } from './balance'
 import { pactWith } from './diplomacy'
 import { pushEvent } from './events'
 import { MinHeap } from './path'
@@ -13,8 +13,8 @@ const targetVal = (a: Attack) => a.target + 1
 
 /**
  * Frontier order = chamfer distance from the starting border (orthogonal 1, diagonal 1.41), a nudge
- * for pixels already wrapped by our land (fills notches), a little noise, and an optional pull toward
- * the clicked target. Fronts advance as clean, slightly organic waves instead of scattered pixels.
+ * for pixels already wrapped by our land (fills notches), a little noise, and (wars only) a gentle
+ * pull toward the clicked target. Fronts advance as clean, slightly organic waves instead of scattered pixels.
  */
 function pushPixel(s: GameState, w: World, a: Attack, p: number, depth: number) {
   const x = p % w.w, y = (p / w.w) | 0
@@ -25,7 +25,8 @@ function pushPixel(s: GameState, w: World, a: Attack, p: number, depth: number) 
     if (inBounds(w, nx, ny) && s.owner[ny * w.w + nx] === own) wrap++
   }
   let key = depth - wrap * 0.35 + draw(s) * 0.3
-  if (a.fx >= 0) key += B.FOCUS_PULL * Math.hypot(x - a.fx, y - a.fy)
+  // Free land is taken evenly along the whole border; only wars lean (gently) toward the click.
+  if (a.fx >= 0 && a.target >= 0) key += B.FOCUS_PULL * Math.hypot(x - a.fx, y - a.fy)
   const prev = a.queued!.get(p)
   if (prev !== undefined && prev <= key + 0.05) return
   a.queued!.set(p, key)
@@ -129,7 +130,7 @@ function stepAttack(s: GameState, w: World, a: Attack, dt: number): boolean {
   const e = s.empires[a.attacker]
   const def = a.target >= 0 ? s.empires[a.target] : null
   if (def && !def.alive) return false
-  a.acc += captureRate(a.troops) * (1 + e.railBoost) * dt
+  a.acc += captureRate(a.troops, !!def) * (1 + e.railBoost) * dt
   let n = Math.floor(a.acc)
   a.acc -= n
   while (n-- > 0 && a.troops > 0) {
@@ -139,6 +140,7 @@ function stepAttack(s: GameState, w: World, a: Attack, dt: number): boolean {
     let cost = B.NEUTRAL_COST
     if (def) {
       cost = (B.ENEMY_COST + (def.troops / Math.max(1, def.pixels)) * B.DENSITY_COST) * postMultiplier(s, a.target, x, y)
+      if (def.isPlayer && !e.isPlayer) cost *= AI[s.config.difficulty].playerDefence
       // Soldiers are people: battle deaths come out of both populations.
       const killed = Math.min(def.troops, cost * B.KILL_RATIO)
       def.troops -= killed

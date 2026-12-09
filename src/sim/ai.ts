@@ -140,6 +140,8 @@ function attack(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<numb
       if (s.time < B.AI_GRACE) continue
       const d = s.empires[t]
       if (!d.alive || (d.isPlayer && s.time < p.peace)) continue
+      // Don't let the whole neighbourhood dogpile the player at once.
+      if (d.isPlayer && !mine.some((a) => a.target === t) && new Set(s.attacks.filter((a) => a.target === t && a.attacker !== e.id).map((a) => a.attacker)).size >= p.pile) continue
       const ratio = e.troops / Math.max(10, d.troops)
       // Treaties hold, except that a much stronger warlord or opportunist may tear one up.
       const treaty = atPeace(s, e.id, t)

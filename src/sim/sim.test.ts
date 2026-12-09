@@ -384,3 +384,20 @@ describe('diplomacy', () => {
     expect(peaceWill(s, 0, 1)).toBe(0)
   })
 })
+
+describe('expansion shape', () => {
+  it('taking free land grows evenly around the border, wherever you click', () => {
+    const world = flatWorld(400, 200)
+    const s = createGame(world, cfg({ startX: 200, startY: 100 }))
+    s.empires.forEach((e) => { e.thinkAt = Infinity })
+    spawnPlayer(s, world, 200, 100)
+    const p = s.empires[0]
+    const cx0 = p.sx / p.pixels, cy0 = p.sy / p.pixels, px0 = p.pixels
+    p.troops = 2000
+    // Click far to the right: the old focus pull would drag the wave into a bulge that way.
+    expect(startAttack(s, world, 0, -1, 600, 380, 100).ok).toBe(true)
+    for (let i = 0; i < 80; i++) step(s, world)
+    expect(p.pixels).toBeGreaterThan(px0 * 2)
+    expect(Math.hypot(p.sx / p.pixels - cx0, p.sy / p.pixels - cy0)).toBeLessThan(2.5)
+  })
+})
