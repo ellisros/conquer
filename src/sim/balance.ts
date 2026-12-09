@@ -6,17 +6,17 @@ export const B = {
   WIN_SHARE: 0.4,
 
   // population & troops
-  POP_PER_PIXEL: 2,
+  POP_PER_PIXEL: 6,
   START_POP: 0.6,
   /** starting disc radius in pixels (AI: ±2) */
   START_RADIUS: 7,
-  POP_GROWTH: 0.015,
+  POP_GROWTH: 0.022,
   /** default share of the population under arms (player slider 10-70%) */
   ARMY_SHARE: 0.35,
   /** troops trained per second as a share of population: refills an army in ~share/rate seconds */
-  TRAIN_RATE: 0.009,
+  TRAIN_RATE: 0.012,
   /** gold per worker (population not under arms) per second */
-  POP_INCOME: 0.0045,
+  POP_INCOME: 0.0022,
   START_GOLD: 300,
   /** mercenaries: batch = share of population, price in gold per troop, never above this share armed */
   HIRE_BATCH: 0.08,
@@ -26,8 +26,8 @@ export const B = {
   // pixel warfare: capture speed in pixels/second = RATE_COEF * troops^RATE_EXP
   RATE_COEF: 1.2,
   RATE_EXP: 0.55,
-  NEUTRAL_COST: 0.5,
-  ENEMY_COST: 1.8,
+  NEUTRAL_COST: 0.9,
+  ENEMY_COST: 3.2,
   /** troops lost per captured pixel scale with the defender's troop density */
   DENSITY_COST: 1.2,
   KILL_RATIO: 0.7,

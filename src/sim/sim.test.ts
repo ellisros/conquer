@@ -282,7 +282,8 @@ describe('army and economy', () => {
   it('battle deaths come out of both populations', () => {
     const world = flatWorld()
     const s = duel(world)
-    s.empires[0].pop = s.empires[1].pop = 20000
+    // Start at the cap so regrowth can't mask the casualties.
+    s.empires.forEach((e) => { e.pop = e.pixels * B.POP_PER_PIXEL + e.counts.city * B.CITY_POP })
     s.empires[0].troops = 4000; s.empires[1].troops = 2000
     s.empires.forEach((e) => { e.armyShare = 0 })
     startAttack(s, world, 0, 1, 4000, 120, 80)
