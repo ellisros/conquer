@@ -16,6 +16,8 @@ export interface MatchConfig {
   speed: number
 }
 
+export type Persona = 'warlord' | 'builder' | 'trader' | 'turtle' | 'opportunist'
+
 export interface Empire {
   id: number
   name: string
@@ -26,7 +28,12 @@ export interface Empire {
   troops: number
   pop: number
   maxPop: number
+  /** troops the empire is training toward: pop * armyShare */
   troopCap: number
+  /** share of the population serving as troops; the rest work and earn gold */
+  armyShare: number
+  /** troops currently away in attacks and boats */
+  away: number
   /** gold per second, net of upkeep (refreshed every step) */
   income: number
   railBoost: number
@@ -41,6 +48,16 @@ export interface Empire {
   hitBy: number
   hitAt: number
   counts: Record<BuildingType, number>
+  persona: Persona
+  /** countries this empire finished off */
+  kills: number
+  tradeGold: number
+  /** index into RANKS */
+  rank: number
+  /** best land share reached */
+  peak: number
+  landings: number
+  pockets: number
 }
 
 export interface Building {
@@ -85,6 +102,37 @@ export interface Ship {
   angle: number
 }
 
+/** Troop transport crossing water to land an invasion. */
+export interface Boat {
+  id: number
+  owner: number
+  /** empire id the troops will attack on landing, -1 = unclaimed land */
+  target: number
+  troops: number
+  route: number[]
+  len: number
+  dist: number
+  x: number
+  y: number
+  angle: number
+  /** landing pixel */
+  lx: number
+  ly: number
+}
+
+export interface Goal {
+  id: number
+  kind: 'land' | 'build' | 'conquer' | 'trade' | 'share' | 'boat' | 'pocket'
+  /** building type for 'build' */
+  type?: BuildingType
+  target: number
+  reward: number
+  text: string
+  done: boolean
+  /** game time it was completed (kept on screen briefly) */
+  doneAt?: number
+}
+
 export interface Attack {
   id: number
   /** empire id */
@@ -97,7 +145,6 @@ export interface Attack {
   fx: number
   fy: number
   acc: number
-  amphibious: boolean
   /** smoothed centre and spread of recent captures: where the front is, drawn as an area */
   lx: number
   ly: number
@@ -106,11 +153,10 @@ export interface Attack {
   heap?: MinHeap
   /** best key each queued pixel was pushed with */
   queued?: Map<number, number>
-  beach?: Set<number>
   reseedAt?: number
 }
 
-export type GameEventKind = 'attack' | 'attackEnd' | 'eliminated' | 'victory' | 'trade' | 'built'
+export type GameEventKind = 'attack' | 'attackEnd' | 'eliminated' | 'victory' | 'trade' | 'built' | 'annex' | 'boat' | 'landed' | 'goal' | 'rank' | 'loot'
 
 export interface GameEvent {
   seq: number
@@ -118,14 +164,21 @@ export interface GameEvent {
   kind: GameEventKind
   a: number
   b: number
-  /** gold for trade, building type index for built */
+  /** gold for trade/loot/goal, building type index for built, pixels for annex, rank index for rank */
   n: number
+  /** where it happened (annex, landed), -1 if nowhere in particular */
+  x?: number
+  y?: number
 }
 
 export type Fx =
   | { k: 'shot'; x0: number; y0: number; x1: number; y1: number; c: number }
   /** trade ship docked: c = ship owner, p = partner (-1 none) */
   | { k: 'gold'; x: number; y: number; n: number; c: number; p: number }
+  /** a pocket of land collapsed into the encircling empire */
+  | { k: 'annex'; x: number; y: number; n: number; c: number }
+  /** an empire's last land fell */
+  | { k: 'fall'; x: number; y: number; c: number }
 
 export interface GameState {
   worldId: string
@@ -146,6 +199,10 @@ export interface GameState {
   bgrid?: Map<number, Building[]>
   rails: Rail[]
   ships: Ship[]
+  boats: Boat[]
+  /** the player's active objectives */
+  goals: Goal[]
+  goalsDone: number
   events: GameEvent[]
   /** transient visual effects, drained by the renderer */
   fx: Fx[]

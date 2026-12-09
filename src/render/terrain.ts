@@ -14,7 +14,7 @@ const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v | 0)
 const mix = (a: number[], b: number[], t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
-const OCEAN = [27, 72, 122], SHORE = [66, 138, 186]
+const OCEAN = [44, 100, 156], SHORE = [96, 160, 206]
 const JUNGLE = [58, 128, 72], GRASS = [112, 164, 84], BOREAL = [84, 124, 88], DRY = [214, 190, 130], SNOW = [236, 240, 244], ROCK = [150, 140, 124]
 
 /** Biome colouring from latitude and noise; water gets a shallow-shore gradient. Cached per world. */

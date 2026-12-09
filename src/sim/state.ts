@@ -1,14 +1,17 @@
 import type { World } from '../world/types'
-import { AI, B } from './balance'
+import { AI, B, PERSONA } from './balance'
+import { initGoals } from './goals'
 import { placeBuilding, reindexBuildings } from './buildings'
 import { draw } from './rng'
 import { N4, inBounds, setOwner } from './territory'
-import type { Empire, GameState, MatchConfig } from './types'
+import type { Empire, GameState, MatchConfig, Persona } from './types'
+
+const PERSONAS = Object.keys(PERSONA) as Persona[]
 
 export const PLAYER_ID = 0
 /** owner is a Uint8Array (empire id + 1), so 254 empires at most; 200 keeps headroom */
 export const MAX_AI = 200
-export const PLAYER_COLOR = '#28e0c4'
+export const PLAYER_COLOR = '#5b4dff'
 
 const hex = (n: number) => Math.round(n * 255).toString(16).padStart(2, '0')
 export function hslToHex(h: number, s: number, l: number): string {
@@ -108,8 +111,8 @@ function pickStarts(s: GameState, w: World, taken: number[], count: number): num
 function initEconomy(s: GameState, e: Empire, luck: number) {
   e.maxPop = e.pixels * B.POP_PER_PIXEL + B.CITY_POP
   e.pop = e.maxPop * B.START_POP * luck
-  e.troopCap = e.pop * B.TROOP_SHARE * e.armyMul
-  e.troops = Math.max(150, e.troopCap * 0.7 * luck)
+  e.troopCap = e.pop * e.armyShare
+  e.troops = e.troopCap * 0.8
   e.gold = B.START_GOLD * luck * (e.isPlayer ? 1 : 0.8 + draw(s) * 0.5)
 }
 
@@ -138,7 +141,7 @@ export function createGame(world: World, config: MatchConfig): GameState {
   const s: GameState = {
     worldId: world.id, config, time: 0, rng: (config.seed * 2654435761) >>> 0, nextId: 1, nextSeq: 1,
     owner: new Uint8Array(n), edgePos: new Int32Array(n).fill(-1),
-    empires: [], attacks: [], buildings: [], postsBy: [], rails: [], ships: [], events: [], fx: [], changed: [], fullRepaint: true,
+    empires: [], attacks: [], buildings: [], postsBy: [], rails: [], ships: [], boats: [], goals: [], goalsDone: 0, events: [], fx: [], changed: [], fullRepaint: true,
     over: false, winner: -1,
   }
   // startX < 0: the player picks a spot on the map before the clock starts (see spawnPlayer).
@@ -149,14 +152,20 @@ export function createGame(world: World, config: MatchConfig): GameState {
   const prof = config.difficulty
   starts.forEach((p, i) => {
     const player = i === 0
-    const hue = (200 + ((i * 137.508) % 360) * (230 / 360)) % 360
+    // Golden-angle hues, kept clear of the player's indigo; pastel so terrain reads through.
+    let hue = (i * 137.508) % 360
+    if (hue > 228 && hue < 278) hue = (hue + 60) % 360
+    const sat = 0.4 + ((i * 7) % 5) * 0.06, lig = 0.56 + ((i * 3) % 4) * 0.04
     const e: Empire = {
       id: i, name: player ? 'You' : makeName(s, used),
-      color: player ? PLAYER_COLOR : hslToHex(hue, 0.68, 0.56),
+      color: player ? PLAYER_COLOR : hslToHex(hue, sat, lig),
       isPlayer: player, alive: true, gold: 0, troops: 0, pop: 0, maxPop: 0, troopCap: 0, income: 0, railBoost: 0,
       pixels: 0, sx: 0, sy: 0, edge: [], incomeMul: 1, armyMul: 1, thinkAt: Infinity, hitBy: -1, hitAt: -1e9,
       counts: { city: 0, factory: 0, port: 0, post: 0 },
+      armyShare: B.ARMY_SHARE, away: 0, persona: player ? 'opportunist' : PERSONAS[Math.floor(draw(s) * PERSONAS.length)],
+      kills: 0, tradeGold: 0, rank: 0, peak: 0, landings: 0, pockets: 0,
     }
+    if (!player) e.armyShare = PERSONA[e.persona].army
     s.empires.push(e)
     if (!player) {
       e.incomeMul = AI[prof].incomeMul; e.armyMul = AI[prof].armyMul
@@ -169,5 +178,6 @@ export function createGame(world: World, config: MatchConfig): GameState {
     initEconomy(s, e, luck)
   })
   reindexBuildings(s)
+  initGoals(s)
   return s
 }

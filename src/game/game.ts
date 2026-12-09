@@ -1,15 +1,23 @@
+import { sound } from '../audio/sound'
 import type { Scene } from '../render/pixelView'
-import { B } from '../sim/balance'
+import { hire, hireOffer } from '../sim/army'
+import { AI, B, PERSONA, RANKS } from '../sim/balance'
+import { boatLimit, launchBoat, ownMasses } from '../sim/boats'
 import { buildingAt, canPlace, demolish, placeBuilding } from '../sim/buildings'
 import { retreat, startAttack, type ActionResult } from '../sim/attacks'
 import { PLAYER_ID, createGame, needsSpawn, spawnPlayer } from '../sim/state'
 import { step } from '../sim/step'
 import type { Building, BuildingType, GameState, MatchConfig } from '../sim/types'
 import type { World } from '../world/types'
+import { fmt } from '../ui/format'
+import { unlock } from './achievements'
 import { writeSave } from './saves'
 
 export const SPEEDS = [1, 2, 4, 8]
-type Tone = 'bad' | 'good' | 'info'
+export type Tone = 'bad' | 'good' | 'info' | 'gold'
+
+/** A big centre-top announcement; `x`/`y` lets the player jump to where it happened. */
+export interface Banner { id: number; title: string; sub: string; tone: Tone; icon: string; x?: number; y?: number }
 
 /** Owns the running match: fixed-step simulation, player actions and UI selection. Implements Scene for the renderer. */
 export class Game implements Scene {
@@ -26,20 +34,26 @@ export class Game implements Scene {
   version = 0
   toast: { id: number; text: string; tone: Tone } | null = null
   /** recent world events, newest first */
-  feed: { id: number; text: string; tone: Tone; t: number }[] = []
+  feed: { id: number; text: string; tone: Tone; t: number; x?: number; y?: number }[] = []
+  /** queue of announcements, the head is on screen */
+  banners: (Banner & { at: number })[] = []
   /** before the clock starts the player picks a starting spot */
   spawning: boolean
+  /** set by the view so banners and the feed can move the camera */
+  onFly: ((x: number, y: number) => void) | null = null
   private toastId = 0
   private listeners = new Set<() => void>()
   private acc = 0
   private lastNotify = 0
   private lastSave = 0
   private lastSeq: number
+  private lastPx = 0
 
   constructor(public world: World, public state: GameState) {
     this.speed = state.config.speed
     this.spawning = needsSpawn(state)
     this.lastSeq = state.nextSeq
+    this.lastPx = this.player.pixels
   }
 
   static create(world: World, config: MatchConfig): Game {
@@ -49,6 +63,7 @@ export class Game implements Scene {
   get player() { return this.state.empires[PLAYER_ID] }
   get highlightEmpire() { return this.selEmpire }
   get focus() { return this.selPixel }
+  get rankName() { return RANKS[this.player.rank].name }
 
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn) } }
   getVersion = () => this.version
@@ -62,7 +77,14 @@ export class Game implements Scene {
       while (this.acc >= B.STEP && n++ < 400) { step(this.state, this.world); this.acc -= B.STEP }
       if (n >= 400) this.acc = 0
       this.scanEvents()
+      // Soft capture ticks while the player's land grows; pitch rises with the pace.
+      const gain = this.player.pixels - this.lastPx
+      if (gain > 0) sound.play('capture', Math.min(1, gain / (150 * this.speed)))
+      this.lastPx = this.player.pixels
     }
+    // Banners stay ~3.2 s each (real time), queued.
+    const head = this.banners[0]
+    if (head && nowMs - head.at > 3200) { this.banners.shift(); if (this.banners[0]) this.banners[0].at = nowMs; this.notify() }
     if (nowMs - this.lastNotify > 160) { this.lastNotify = nowMs; this.notify() }
     if (nowMs - this.lastSave > 30000 && !this.state.over) { this.lastSave = nowMs; writeSave(this.state) }
   }
@@ -70,21 +92,94 @@ export class Game implements Scene {
   save() { return writeSave(this.state) }
 
   private scanEvents() {
-    const nm = (id: number) => (id < 0 ? 'unclaimed land' : id === PLAYER_ID ? 'You' : this.state.empires[id].name)
-    for (const e of this.state.events) {
+    const s = this.state
+    const me = PLAYER_ID
+    const nm = (id: number) => (id < 0 ? 'unclaimed land' : id === me ? 'You' : s.empires[id].name)
+    for (const e of s.events) {
       if (e.seq < this.lastSeq) continue
-      if (e.kind === 'attack' && e.b === PLAYER_ID) { this.say(`${nm(e.a)} is attacking you!`, 'bad'); this.log(`${nm(e.a)} attacked you`, 'bad') }
-      else if (e.kind === 'attack' && e.a === PLAYER_ID && e.b >= 0) this.log(`You declared war on ${nm(e.b)}`, 'info')
-      else if (e.kind === 'attackEnd' && e.a === PLAYER_ID && e.n) this.log(`Front with ${nm(e.b)} closed: nothing left to take`, 'info')
-      else if (e.kind === 'attackEnd' && e.a === PLAYER_ID) this.log(`Attack on ${nm(e.b)} ran out of troops`, 'info')
-      else if (e.kind === 'attackEnd' && e.b === PLAYER_ID && !e.n) this.log(`You held off ${nm(e.a)}`, 'good')
-      else if (e.kind === 'eliminated' && e.a !== PLAYER_ID) this.log(e.b >= 0 ? `${nm(e.b)} destroyed ${nm(e.a)}` : `${nm(e.a)} collapsed`, e.b === PLAYER_ID ? 'good' : 'info')
+      const at = e.x !== undefined && e.x >= 0 ? { x: e.x, y: e.y! } : {}
+      switch (e.kind) {
+        case 'attack':
+          if (e.b === me) { sound.play('alert'); this.say(`${nm(e.a)} is attacking you!`, 'bad'); this.log(`${nm(e.a)} attacked you`, 'bad') }
+          else if (e.a === me && e.b >= 0) this.log(`You declared war on ${nm(e.b)}`, 'info')
+          break
+        case 'attackEnd':
+          if (e.a === me && e.n) this.log(`Front with ${nm(e.b)} closed: nothing left to take`, 'info')
+          else if (e.a === me) this.log(`Attack on ${nm(e.b)} ran out of troops`, 'info')
+          else if (e.b === me && !e.n) { this.log(`You held off ${nm(e.a)}`, 'good'); sound.play('select') }
+          break
+        case 'eliminated':
+          if (e.a === me) { sound.play('defeat'); break }
+          if (e.b === me) {
+            sound.play('conquer')
+            this.announce({ title: `${s.empires[e.a].name} has fallen`, sub: 'Their treasury is yours', tone: 'good', icon: '⚔', ...at })
+            this.achieve('first-blood')
+            if (this.player.kills >= 10) this.achieve('warlord')
+          }
+          this.log(e.b >= 0 ? `${nm(e.b)} destroyed ${nm(e.a)}` : `${nm(e.a)} collapsed`, e.b === me ? 'good' : 'info', at)
+          break
+        case 'loot':
+          if (e.a === me && e.n > 0) { sound.play('coin'); this.log(`Looted ${fmt(e.n)} gold from ${nm(e.b)}`, 'gold') }
+          break
+        case 'annex':
+          if (e.a === me && e.n >= 30) {
+            sound.play('annex')
+            this.log(e.b >= 0 ? `Encircled and annexed ${fmt(e.n)} px of ${nm(e.b)}` : `Absorbed ${fmt(e.n)} px of enclosed land`, 'good', at)
+            if (e.n >= 200) this.achieve('encircle')
+          } else if (e.b === me && e.n >= 30) { sound.play('alert'); this.log(`${nm(e.a)} cut off ${fmt(e.n)} px of your land`, 'bad', at) }
+          break
+        case 'boat':
+          if (e.a === me) sound.play('boat')
+          else if (e.b === me) { sound.play('alert'); this.say(`${nm(e.a)} is sending ${fmt(e.n)} troops by sea!`, 'bad'); this.log(`Boat from ${nm(e.a)} heading your way`, 'bad') }
+          break
+        case 'landed':
+          if (e.a === me) { sound.play('land'); this.log(e.b >= 0 ? `Troops landed on ${nm(e.b)}'s coast` : 'Troops landed on a new shore', 'good', at); this.achieve('admiral') }
+          else if (e.b === me) { sound.play('alert'); this.log(`${nm(e.a)} landed ${fmt(e.n)} troops on your coast`, 'bad', at) }
+          break
+        case 'goal':
+          if (e.a === me) {
+            sound.play('goal')
+            this.announce({ title: 'Objective complete', sub: `+${fmt(e.n)} gold`, tone: 'gold', icon: '✓' })
+          }
+          break
+        case 'rank':
+          if (e.a === me) {
+            sound.play('rank')
+            const r = RANKS[e.n]
+            this.announce({ title: `Rank up: ${r.name}`, sub: `${Math.round(r.share * 1000) / 10}% of the world · +${fmt(r.reward)} gold`, tone: 'gold', icon: '★' })
+            if (e.n >= 3) this.achieve('empire')
+          }
+          break
+        case 'trade':
+          if (e.a === me || e.b === me) { sound.play('coin'); if (this.player.tradeGold >= 5000) this.achieve('tycoon') }
+          break
+        case 'victory':
+          if (e.a === me) {
+            sound.play('victory')
+            this.achieve('conqueror')
+            if (s.time < 900) this.achieve('blitz')
+            if (s.config.difficulty === 'hard' || s.config.difficulty === 'expert') this.achieve('hard')
+            if (s.config.difficulty === 'expert') this.achieve('expert')
+          } else if (this.player.alive) sound.play('defeat')
+          break
+      }
     }
-    this.lastSeq = this.state.nextSeq
+    this.lastSeq = s.nextSeq
   }
 
-  private log(text: string, tone: Tone) {
-    this.feed.unshift({ id: ++this.toastId, text, tone, t: this.state.time })
+  private achieve(id: string) {
+    const a = unlock(id)
+    if (a) this.announce({ title: `Achievement: ${a.name}`, sub: a.text, tone: 'gold', icon: '🏆' })
+  }
+
+  private announce(b: Omit<Banner, 'id'>) {
+    this.banners.push({ ...b, id: ++this.toastId, at: performance.now() })
+    if (this.banners.length > 4) this.banners.splice(1, 1)
+    this.notify()
+  }
+
+  private log(text: string, tone: Tone, at: { x?: number; y?: number } = {}) {
+    this.feed.unshift({ id: ++this.toastId, text, tone, t: this.state.time, ...at })
     if (this.feed.length > 6) this.feed.pop()
   }
 
@@ -92,7 +187,9 @@ export class Game implements Scene {
   spawnAt(x: number, y: number): boolean {
     if (!this.spawning) return false
     const ok = x >= 0 && spawnPlayer(this.state, this.world, x, y)
-    if (!ok) this.say(x >= 0 && this.isLand(x, y) ? 'Somebody already lives there' : 'Pick a spot on land', 'bad')
+    if (!ok) this.fail(x >= 0 && this.isLand(x, y) ? 'Somebody already lives there' : 'Pick a spot on land')
+    else sound.play('spawn')
+    this.lastPx = this.player.pixels
     this.notify()
     return ok
   }
@@ -101,7 +198,9 @@ export class Game implements Scene {
     if (!this.spawning || !this.player.pixels) return
     this.spawning = false
     this.paused = false
-    this.say('Expand! Click free land next to you and press Attack.', 'good')
+    this.lastPx = this.player.pixels
+    sound.startMusic()
+    this.say(`Expand! Double-click unclaimed land beside you. Rivals leave you alone for ${AI[this.state.config.difficulty].peace} s.`, 'good')
   }
 
   say(text: string, tone: Tone = 'info') {
@@ -112,7 +211,22 @@ export class Game implements Scene {
   setSpeed(s: number) { this.speed = s; this.paused = false; this.notify() }
   setPaused(p: boolean) { this.paused = p; this.notify() }
   setTroopPct(p: number) { this.troopPct = p; this.notify() }
+  /** Share of the population kept under arms (the rest work and pay taxes). */
+  setArmyShare(v: number) { this.player.armyShare = Math.max(0.1, Math.min(0.7, v)); this.notify() }
   commit() { return this.player.troops * (this.troopPct / 100) }
+
+  get hireOffer() { return hireOffer(this.player) }
+  hire() {
+    const o = hireOffer(this.player)
+    const r = hire(this.state, PLAYER_ID)
+    if (!r.ok) return this.fail(r.reason)
+    sound.play('hire')
+    this.say(`Hired ${fmt(o.troops)} troops for ${fmt(o.cost)} gold`, 'good')
+    return r
+  }
+
+  get boatsOut() { return this.state.boats.filter((b) => b.owner === PLAYER_ID).length }
+  get boatCap() { return boatLimit(this.state, PLAYER_ID) }
 
   // ---- selection -----------------------------------------------------------
 
@@ -124,12 +238,20 @@ export class Game implements Scene {
     return this.state.attacks.some((a) => a.lx >= 0 && (a.attacker === owner || a.target === owner) && (a.lx - x) ** 2 + (a.ly - y) ** 2 < (a.lr + 15) ** 2)
   }
 
+  /** Would a click here go by sea (target on a landmass we don't touch)? */
+  overseas(x: number, y: number) {
+    return !ownMasses(this.state, this.world, PLAYER_ID).has(this.world.mass[y * this.world.w + x])
+  }
+
+  persona(id: number) { return PERSONA[this.state.empires[id].persona] }
+
   select(x: number, y: number, pixelSlack = 3) {
     if (x < 0) { this.clearSelection(); return }
     const b = buildingAt(this.state, x, y, pixelSlack)
     this.selPixel = { x, y }
     this.selectedBuilding = b ? b.id : -1
     this.selEmpire = b ? b.owner : this.ownerAt(x, y)
+    sound.play('click')
     this.notify()
   }
 
@@ -142,24 +264,40 @@ export class Game implements Scene {
 
   // ---- actions -------------------------------------------------------------
 
-  /** Attack whoever owns the pixel (or expand into unclaimed land), pushing the front toward it. */
+  /**
+   * Attack whoever owns the pixel (or expand into unclaimed land), pushing the front toward it.
+   * Land we can't walk to is invaded by boat instead.
+   */
   attackAt(x: number, y: number): ActionResult {
     if (!this.isLand(x, y)) return this.fail('Pick land to attack')
     const target = this.ownerAt(x, y)
     if (target === PLAYER_ID) return this.fail('That is your own land')
-    return this.attack(target, x, y)
+    if (this.overseas(x, y)) return this.sail(x, y)
+    const r = startAttack(this.state, this.world, PLAYER_ID, target, this.commit(), x, y)
+    if (!r.ok && r.reason.startsWith('No border')) return this.sail(x, y)
+    if (!r.ok) return this.fail(r.reason)
+    sound.play('attack')
+    this.notify()
+    return r
+  }
+
+  private sail(x: number, y: number): ActionResult {
+    const r = launchBoat(this.state, this.world, PLAYER_ID, x, y, this.commit())
+    if (!r.ok) return this.fail(r.reason)
+    this.say(`Boat away: ${fmt(this.state.boats[this.state.boats.length - 1].troops)} troops`, 'info')
+    return r
   }
 
   attack(target: number, x = -1, y = -1): ActionResult {
     const r = startAttack(this.state, this.world, PLAYER_ID, target, this.commit(), x, y)
     if (!r.ok) this.fail(r.reason)
-    else this.notify()
+    else { sound.play('attack'); this.notify() }
     return r
   }
 
   retreat(id: number) { retreat(this.state, id); this.notify() }
 
-  private fail(reason: string): ActionResult { this.say(reason, 'bad'); return { ok: false, reason } }
+  private fail(reason: string): ActionResult { sound.play('error'); this.say(reason, 'bad'); return { ok: false, reason } }
 
   startPlacing(type: BuildingType) {
     if (this.placing?.type === type) { this.placing = null; this.notify(); return }
@@ -182,6 +320,7 @@ export class Game implements Scene {
     if (!p) return { ok: false, reason: 'Nothing to place' }
     const r = placeBuilding(this.state, this.world, PLAYER_ID, p.type, x, y)
     if (!r.ok) return this.fail(r.reason)
+    sound.play('build')
     if (!keep) this.placing = null
     this.notify()
     return r
@@ -190,6 +329,8 @@ export class Game implements Scene {
   demolish(id: number) {
     const r = demolish(this.state, PLAYER_ID, id)
     if (!r.ok) this.fail(r.reason)
-    else { this.selectedBuilding = -1; this.notify() }
+    else { sound.play('boom'); this.selectedBuilding = -1; this.notify() }
   }
+
+  dispose() { sound.stopMusic() }
 }

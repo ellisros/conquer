@@ -1,7 +1,10 @@
-import { Eye, Home, Play, RotateCcw, Save, X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Eye, Home, Lock, Play, RotateCcw, Save, Settings, Trophy, Volume2, VolumeX, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { sound } from '../audio/sound'
+import { ACHIEVEMENTS, unlocked } from '../game/achievements'
 import type { Game } from '../game/game'
-import { BUILDINGS } from '../sim/balance'
+import { BUILDINGS, RANKS } from '../sim/balance'
 import { PLAYER_ID } from '../sim/state'
 import { BUILDING_TYPES } from '../sim/types'
 import { clock, fmt } from './format'
@@ -27,8 +30,11 @@ export function HowTo({ onClose }: { onClose: () => void }) {
         <p><b className="text-gold">Start.</b> When the match loads, click any free land to place your country, then press Start. Dozens of rival countries begin as small discs around the world.</p>
         <p><b className="text-gold">Goal.</b> Control 40% of all land, or be the last country standing.</p>
         <p><b className="text-gold">The map.</b> Every pixel is a unit of land. Scroll to zoom down to single pixels, drag to pan. Click a tile to see who owns it.</p>
-        <p><b className="text-gold">Attacking.</b> Click land that isn't yours, set the % of troops to send, and press Attack (or double-click it). Your troops capture pixels one at a time from the border. More troops means faster expansion, but with diminishing returns. Fronts can only advance across land touching your territory; to cross water, build a Port.</p>
-        <p><b className="text-gold">Economy.</b> Population makes troops and gold. Land and cities raise your population cap.</p>
+        <p><b className="text-gold">Attacking.</b> Double-click land that isn't yours (or select it and press Attack). The Send slider sets how much of your army goes. Troops take land pixel by pixel from your border; more troops push faster. Enemy land costs far more than empty land, and both sides lose soldiers. The <b>×</b> on a front pill retreats the survivors.</p>
+        <p><b className="text-gold">Boats.</b> Land you can't walk to is invaded by sea: double-click it and a troop boat sails from your nearest coast. You have 2 boats, plus 1 per Port.</p>
+        <p><b className="text-gold">Army and economy.</b> Your population is your strength: troops are drawn from it, everyone else works and pays gold. The Army slider sets how much of it serves. A big army trains faster and hits harder but earns less. Hire mercenaries when you need troops right now.</p>
+        <p><b className="text-gold">Encirclement.</b> Surround a pocket of land with no coast and it surrenders to you all at once. Watch your own enclaves.</p>
+        <p><b className="text-gold">Progress.</b> Objectives pay gold; growing your share of the world raises your rank ({RANKS.slice(1).map((r) => r.name).join(', ')}), each with a reward. Destroying a country hands you its treasury.</p>
         <div className="grid gap-2 sm:grid-cols-2">
           {BUILDING_TYPES.map((t) => (
             <div key={t} className="rounded-md border border-edge bg-panel2 p-3">
@@ -37,7 +43,7 @@ export function HowTo({ onClose }: { onClose: () => void }) {
             </div>
           ))}
         </div>
-        <p className="text-xs text-mute">Keys: C/F/P/D place buildings · Esc cancel / menu · Space pause · 1–4 speed · Tab stats · +/− zoom.</p>
+        <p className="text-xs text-mute">Keys: C/F/P/D place buildings · Esc cancel / menu · Space pause · 1–4 speed · Tab stats · +/− zoom · H find my country.</p>
       </div>
     </Modal>
   )
@@ -49,6 +55,7 @@ export function PauseMenu({ game, onResume, onQuit }: { game: Game; onResume: ()
       <div className="flex flex-col gap-2.5">
         <button className="btn btn-gold py-3" onClick={onResume}><Play size={16} fill="currentColor" /> Resume</button>
         <button className="btn" onClick={() => game.say(game.save() ? 'Game saved' : 'Could not save (storage full?)', 'good')}><Save size={16} /> Save game</button>
+        <SettingsButton />
         <button className="btn btn-red" onClick={() => { game.save(); onQuit() }}><Home size={16} /> Save &amp; quit</button>
       </div>
     </Modal>
@@ -82,15 +89,83 @@ export function EndModal({ game, onMenu, onRematch, onWatch }: { game: Game; onM
   const { state } = game
   const won = state.over && state.winner === PLAYER_ID
   const winner = state.winner >= 0 ? state.empires[state.winner].name : null
+  const p = game.player
   return (
     <Modal title={won ? 'VICTORY' : state.over ? 'DEFEAT' : 'ELIMINATED'}>
       <p className="mb-4 text-sm text-mute">
         {won ? 'You control the world.' : state.over ? `${winner} took over the world.` : 'Your country has been wiped out.'} Match lasted {clock(state.time)}.
       </p>
+      <div className="mb-4 grid grid-cols-3 gap-1.5 text-center">
+        {[
+          ['Peak share', `${(p.peak * 100).toFixed(1)}%`],
+          ['Rank', RANKS[p.rank].name],
+          ['Countries destroyed', String(p.kills)],
+          ['Objectives', String(state.goalsDone)],
+          ['Trade gold', fmt(p.tradeGold)],
+          ['Boat landings', String(p.landings)],
+        ].map(([k, v]) => (
+          <div key={k} className="rounded-md bg-white/[0.04] px-1.5 py-1.5"><div className="truncate text-sm font-black tabular-nums">{v}</div><div className="label muted text-[0.52rem] leading-tight">{k}</div></div>
+        ))}
+      </div>
       <div className="flex flex-col gap-2.5">
         <button className="btn btn-gold py-3" onClick={onRematch}><RotateCcw size={16} /> New match</button>
         {onWatch && <button className="btn" onClick={onWatch}><Eye size={16} /> Keep watching</button>}
         <button className="btn" onClick={onMenu}><Home size={16} /> Main menu</button>
+      </div>
+    </Modal>
+  )
+}
+
+function Slider({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="flex justify-between text-xs font-bold"><span>{label}</span><span className="tabular-nums text-mute">{Math.round(value * 100)}%</span></span>
+      <input type="range" min={0} max={100} value={Math.round(value * 100)} onChange={(e) => onChange(+e.target.value / 100)} />
+    </label>
+  )
+}
+
+export function SettingsModal({ onClose }: { onClose: () => void }) {
+  const [s, setS] = useState(sound.settings)
+  const set = (patch: Partial<typeof s>) => { sound.set(patch); setS({ ...sound.settings }) }
+  return (
+    <Modal title="SOUND" onClose={onClose}>
+      <div className="flex flex-col gap-4">
+        <button className={`btn ${s.muted ? 'btn-red' : ''}`} onClick={() => set({ muted: !s.muted })}>{s.muted ? <VolumeX size={16} /> : <Volume2 size={16} />} {s.muted ? 'Sound off' : 'Sound on'}</button>
+        <Slider label="Master" value={s.master} onChange={(v) => set({ master: v })} />
+        <Slider label="Effects" value={s.sfx} onChange={(v) => { set({ sfx: v }); sound.play('coin') }} />
+        <Slider label="Music" value={s.music} onChange={(v) => set({ music: v })} />
+        <p className="text-[0.68rem] text-mute">Settings are saved on this device.</p>
+      </div>
+    </Modal>
+  )
+}
+
+export function SettingsButton({ className = 'btn' }: { className?: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button className={className} onClick={() => setOpen(true)}><Settings size={16} /> Sound</button>
+      {open && createPortal(<SettingsModal onClose={() => setOpen(false)} />, document.body)}
+    </>
+  )
+}
+
+export function AchievementsModal({ onClose }: { onClose: () => void }) {
+  const have = unlocked()
+  return (
+    <Modal title="ACHIEVEMENTS" onClose={onClose} wide>
+      <p className="mb-3 text-xs text-mute">{have.size} of {ACHIEVEMENTS.length} unlocked</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {ACHIEVEMENTS.map((a) => {
+          const on = have.has(a.id)
+          return (
+            <div key={a.id} className={`flex items-center gap-3 rounded-md border p-2.5 ${on ? 'border-gold/50 bg-gold/10' : 'border-edge bg-panel2 opacity-60'}`}>
+              <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${on ? 'bg-gold/20 text-gold' : 'bg-white/5 text-mute'}`}>{on ? <Trophy size={16} /> : <Lock size={14} />}</span>
+              <div><div className="text-sm font-black">{a.name}</div><div className="text-xs text-mute">{a.text}</div></div>
+            </div>
+          )
+        })}
       </div>
     </Modal>
   )

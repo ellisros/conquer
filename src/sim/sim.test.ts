@@ -4,6 +4,8 @@ import { generateWorld } from '../world/generate'
 import type { WorldRaw } from '../world/types'
 import { buildFromRaw, prepareWorld } from '../world/world'
 import { startAttack, retreat } from './attacks'
+import { launchBoat } from './boats'
+import { collapsePockets } from './pockets'
 import { B, captureRate } from './balance'
 import { canPlace, placeBuilding } from './buildings'
 import { deserialize, serialize } from './save'
@@ -258,5 +260,87 @@ describe('spawning and growth shape', () => {
     }
     expect(e.pixels).toBeGreaterThan(1000)
     expect(holes / inside).toBeLessThan(0.02)
+  })
+})
+
+describe('army and economy', () => {
+  it('troops train toward armyShare of the population at a steady rate; workers pay gold', () => {
+    const world = flatWorld()
+    const s = duel(world)
+    const e = s.empires[0]
+    e.troops = 0; e.pop = 10000; e.armyShare = 0.3
+    step(s, world)
+    const perSec = e.troops / B.STEP
+    expect(perSec).toBeCloseTo(e.pop * B.TRAIN_RATE * (1 + e.railBoost), -1)
+    for (let i = 0; i < 2000; i++) step(s, world)
+    expect(e.troops + e.away).toBeLessThanOrEqual(e.pop * e.armyShare * 1.01)
+    const lowArmy = (() => { const t = duel(world); t.empires[0].armyShare = 0.1; for (let i = 0; i < 600; i++) step(t, world); return t.empires[0].income })()
+    const highArmy = (() => { const t = duel(world); t.empires[0].armyShare = 0.7; for (let i = 0; i < 600; i++) step(t, world); return t.empires[0].income })()
+    expect(lowArmy).toBeGreaterThan(highArmy)
+  })
+
+  it('battle deaths come out of both populations', () => {
+    const world = flatWorld()
+    const s = duel(world)
+    s.empires[0].pop = s.empires[1].pop = 20000
+    s.empires[0].troops = 4000; s.empires[1].troops = 2000
+    s.empires.forEach((e) => { e.armyShare = 0 })
+    startAttack(s, world, 0, 1, 4000, 120, 80)
+    const p0 = s.empires[0].pop, p1 = s.empires[1].pop
+    for (let i = 0; i < 20; i++) step(s, world)
+    expect(s.empires[1].pop).toBeLessThan(p1 - 50)
+    expect(s.empires[0].pop).toBeLessThan(p0 + 400) // growth cannot hide the losses entirely
+  })
+})
+
+describe('boats, pockets and goals', () => {
+  it('a boat sails across water and lands an invasion', () => {
+    const world = flatWorld(400, 200, [100, 250])
+    const s = duel(world, 100)
+    // Empire 1 owns the far shore.
+    for (let y = 0; y < 200; y++) for (let x = 250; x < 400; x++) setOwner(s, world, y * 400 + x, x < 320 ? 2 : 0)
+    for (let y = 0; y < 200; y++) for (let x = 0; x < 60; x++) setOwner(s, world, y * 400 + x, 0) // stay under the victory line
+    s.empires[0].troops = 3000; s.empires[1].troops = 50
+    expect(startAttack(s, world, 0, 1, 500).ok).toBe(false)
+    expect(launchBoat(s, world, 0, 260, 100, 1500)).toEqual({ ok: true })
+    expect(s.boats.length).toBe(1)
+    let landed = false
+    for (let i = 0; i < 400 && !landed; i++) { step(s, world); landed = s.events.some((e) => e.kind === 'landed') }
+    expect(landed).toBe(true)
+    for (let i = 0; i < 50; i++) step(s, world)
+    let far = 0
+    for (let y = 0; y < 200; y++) for (let x = 250; x < 400; x++) if (s.owner[y * 400 + x] === 1) far++
+    expect(far).toBeGreaterThan(50)
+    expect(s.empires[0].landings).toBe(1)
+  })
+
+  it('an unclaimed hole and a cut-off enclave inside one empire collapse into it', () => {
+    const world = flatWorld()
+    const s = duel(world, 200) // empire 0 owns x < 200
+    for (let y = 40; y < 50; y++) for (let x = 40; x < 50; x++) setOwner(s, world, y * world.w + x, 0)
+    for (let y = 90; y < 96; y++) for (let x = 90; x < 96; x++) setOwner(s, world, y * world.w + x, 2)
+    const before = s.empires[0].pixels
+    collapsePockets(s, world)
+    expect(s.empires[0].pixels).toBe(before + 136)
+    expect(s.empires[0].pockets).toBe(2)
+  })
+
+  it('goals pay out and the ladder refills; conquering loots the treasury', () => {
+    const world = flatWorld(600, 160)
+    const s = duel(world)
+    s.empires[0].isPlayer = true
+    s.empires[1].gold = 777
+    s.empires[1].thinkAt = Infinity // no shopping spree before it falls
+    s.empires[1].troops = 0
+    s.empires[0].troops = 60000
+    s.empires[1].armyShare = 0
+    startAttack(s, world, 0, 1, 60000)
+    const g0 = s.empires[0].gold
+    for (let i = 0; i < 600 && s.empires[1].alive; i++) step(s, world)
+    expect(s.empires[1].alive).toBe(false)
+    expect(s.events.find((e) => e.kind === 'loot')!.n).toBeGreaterThanOrEqual(777)
+    expect(s.events.some((e) => e.kind === 'goal')).toBe(true)
+    expect(s.empires[0].gold).toBeGreaterThan(g0 + 777)
+    expect(s.goals.filter((g) => !g.done).length).toBe(3)
   })
 })

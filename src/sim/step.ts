@@ -3,20 +3,30 @@ import { aiThink } from './ai'
 import { stepAttacks } from './attacks'
 import { AI, B } from './balance'
 import { reindexBuildings, stepPosts } from './buildings'
-import { pushEvent } from './events'
+import { pushEvent, pushFx } from './events'
+import { stepBoats } from './boats'
+import { stepGoals } from './goals'
+import { collapsePockets } from './pockets'
 import { stepRails } from './rails'
 import { draw } from './rng'
 import { stepTrade } from './trade'
 import type { GameState } from './types'
 
 function economy(s: GameState, dt: number) {
+  for (const e of s.empires) e.away = 0
+  for (const a of s.attacks) s.empires[a.attacker].away += a.troops
+  for (const b of s.boats) s.empires[b.owner].away += b.troops
   for (const e of s.empires) {
     if (!e.alive) continue
     e.maxPop = e.pixels * B.POP_PER_PIXEL + e.counts.city * B.CITY_POP
     e.pop += (e.maxPop - e.pop) * B.POP_GROWTH * dt
-    e.troopCap = e.pop * B.TROOP_SHARE * e.armyMul
-    e.troops += (e.troopCap - e.troops) * (e.troops < e.troopCap ? B.TROOP_REGEN * (1 + e.railBoost) : 0.01) * dt
-    e.income = (e.pop * B.POP_INCOME + e.counts.factory * (B.FACTORY_INCOME - B.FACTORY_UPKEEP)) * e.incomeMul
+    // Troops are drawn from the population at a steady rate until armyShare of it is under arms.
+    e.troopCap = e.pop * e.armyShare
+    const armed = e.troops + e.away
+    if (armed < e.troopCap) e.troops += Math.min(e.troopCap - armed, e.pop * B.TRAIN_RATE * e.armyMul * (1 + e.railBoost) * dt)
+    else if (e.troops > 0) e.troops -= Math.min(e.troops, (armed - e.troopCap) * 0.05 * dt) // demobilise
+    const workers = Math.max(0, e.pop - e.troops - e.away)
+    e.income = (workers * B.POP_INCOME + e.counts.factory * (B.FACTORY_INCOME - B.FACTORY_UPKEEP)) * e.incomeMul
     e.gold = Math.max(0, e.gold + e.income * dt)
   }
 }
@@ -45,8 +55,20 @@ function checkEnd(s: GameState, w: World) {
       s.buildings = s.buildings.filter((b) => b.owner !== e.id)
       s.rails = s.rails.filter((r) => r.owner !== e.id)
       s.ships = s.ships.filter((sh) => sh.owner !== e.id)
+      s.boats = s.boats.filter((b) => b.owner !== e.id)
       reindexBuildings(s)
-      pushEvent(s, 'eliminated', e.id, e.hitBy)
+      const front = s.attacks.find((a) => a.attacker === e.hitBy && a.target === e.id)
+      pushEvent(s, 'eliminated', e.id, e.hitBy, 0, front ? Math.round(front.lx) : -1, front ? Math.round(front.ly) : -1)
+      const conq = s.empires[e.hitBy]
+      if (conq?.alive) {
+        // The conqueror takes the treasury.
+        const loot = Math.round(e.gold * B.LOOT_SHARE)
+        conq.gold += loot
+        conq.kills++
+        e.gold = 0
+        pushEvent(s, 'loot', conq.id, e.id, loot)
+      }
+      if (front) pushFx(s, { k: 'fall', x: Math.round(front.lx), y: Math.round(front.ly), c: e.hitBy })
     }
   }
   const alive = s.empires.filter((e) => e.alive)
@@ -69,6 +91,9 @@ export function step(s: GameState, w: World, dt = B.STEP) {
   if (tick % 5 === 0) settleBuildings(s, w)
   stepRails(s, w, tick % 20 === 0)
   stepTrade(s, w, dt)
+  stepBoats(s, w, dt)
+  if (tick % (B.POCKET_EVERY * 10) === 7) collapsePockets(s, w)
+  if (tick % 10 === 3) for (const e of s.empires) if (e.isPlayer) stepGoals(s, w, e.id)
   if (tick % 10 === 0) checkEnd(s, w)
   const p = AI[s.config.difficulty]
   for (const e of s.empires) {

@@ -1,12 +1,14 @@
-import { Play, RotateCcw, HelpCircle } from 'lucide-react'
+import { Play, RotateCcw, HelpCircle, Trophy } from 'lucide-react'
 import { useState } from 'react'
 import { readSave } from '../game/saves'
 import { Backdrop } from './Backdrop'
 import { clock } from './format'
-import { HowTo } from './Modals'
+import { ACHIEVEMENTS, unlocked } from '../game/achievements'
+import { AchievementsModal, HowTo, SettingsButton } from './Modals'
 
 export function MainMenu({ onPlay, onContinue }: { onPlay: () => void; onContinue: () => void }) {
   const [help, setHelp] = useState(false)
+  const [trophies, setTrophies] = useState(false)
   const save = readSave()
   return (
     <div className="relative h-full w-full overflow-hidden">
@@ -27,13 +29,16 @@ export function MainMenu({ onPlay, onContinue }: { onPlay: () => void; onContinu
             <RotateCcw size={16} />
             {save ? `Continue · ${save.game.state.worldId.replace('-', ' ')} · ${clock(save.game.state.time)}` : 'Continue'}
           </button>
-          <button className="btn" onClick={() => setHelp(true)}>
-            <HelpCircle size={16} /> How to play
-          </button>
+          <div className="grid grid-cols-3 gap-2">
+            <button className="btn px-2" onClick={() => setHelp(true)}><HelpCircle size={16} /> Guide</button>
+            <button className="btn px-2" onClick={() => setTrophies(true)}><Trophy size={16} /> {unlocked().size}/{ACHIEVEMENTS.length}</button>
+            <SettingsButton className="btn px-2" />
+          </div>
         </div>
         <p className="muted text-center text-[0.65rem] tracking-wider">Runs entirely in your browser. Saves stay on this device.</p>
       </div>
       {help && <HowTo onClose={() => setHelp(false)} />}
+      {trophies && <AchievementsModal onClose={() => setTrophies(false)} />}
     </div>
   )
 }

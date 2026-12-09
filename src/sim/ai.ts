@@ -1,6 +1,8 @@
 import type { World } from '../world/types'
 import { startAttack } from './attacks'
-import { AI, B, type AiProfile } from './balance'
+import { AI, B, PERSONA, type AiProfile } from './balance'
+import { boatLimit, launchBoat, ownMasses } from './boats'
+import { hire, hireOffer } from './army'
 import { canPlace, costFor, placeBuilding } from './buildings'
 import { draw } from './rng'
 import { N8, inBounds } from './territory'
@@ -59,6 +61,7 @@ function findSpot(s: GameState, w: World, e: Empire, type: BuildingType): [numbe
 }
 
 function spend(s: GameState, w: World, e: Empire, p: AiProfile, landContact: boolean, threat: Attack | null) {
+  const taste = PERSONA[e.persona].build
   for (let n = 0; n < 3; n++) {
     const want: [BuildingType, number][] = [
       ['city', e.pop > e.maxPop * 0.75 ? 3 : 0.8],
@@ -66,6 +69,7 @@ function spend(s: GameState, w: World, e: Empire, p: AiProfile, landContact: boo
       ['port', !landContact && e.counts.port === 0 ? 6 : e.counts.port < 1 + e.pixels / 15000 ? 1.2 : 0.2],
       ['post', threat && threat.troops > e.troops * 0.3 ? 4 : 0],
     ]
+    for (const wt of want) wt[1] *= taste[wt[0]]
     want.sort((a, b) => b[1] * (1 + draw(s) * p.blunder * 2) - a[1] * (1 + draw(s) * p.blunder * 2))
     let bought = false
     for (const [type, desire] of want) {
@@ -81,7 +85,30 @@ function leaderOf(s: GameState): Empire {
   return s.empires.reduce((a, e) => (e.alive && e.pixels > a.pixels ? e : a), s.empires[0])
 }
 
+/** A landing spot across the water worth invading: free land first, then weak neighbours. */
+function overseas(s: GameState, w: World, e: Empire, peace: number): [number, number] | null {
+  const mine = ownMasses(s, w, e.id)
+  const cx = e.sx / e.pixels, cy = e.sy / e.pixels
+  const masses = w.masses.filter((m) => m.size >= 150 && !mine.has(m.id))
+  if (!masses.length) return null
+  let best: [number, number] | null = null, bs = 0
+  for (let t = 0; t < 50; t++) {
+    const m = masses[Math.floor(draw(s) * masses.length)]
+    const q = m.samples[Math.floor(draw(s) * m.samples.length)]
+    const x = q % w.w, y = (q / w.w) | 0
+    const d = Math.hypot(x - cx, y - cy)
+    if (d > 650) continue
+    const o = s.owner[q] - 1
+    const worth = o < 0 ? 2.5 : e.troops / Math.max(10, s.empires[o].troops)
+    if (o >= 0 && (worth < 1.5 || (s.empires[o].isPlayer && s.time < peace))) continue
+    const score = worth / (1 + d / 150)
+    if (score > bs) { bs = score; best = [x, y] }
+  }
+  return best
+}
+
 function attack(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<number, Contact>, threat: Attack | null) {
+  const temper = PERSONA[e.persona]
   const mine = s.attacks.filter((a) => a.attacker === e.id)
   const ready = e.troops / Math.max(1, e.troopCap)
   if (draw(s) < p.idle || ready < p.trigger) return
@@ -109,13 +136,15 @@ function attack(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<numb
     } else {
       if (s.time < B.AI_GRACE) continue
       const d = s.empires[t]
-      if (!d.alive) continue
+      if (!d.alive || (d.isPlayer && s.time < p.peace)) continue
       const ratio = e.troops / Math.max(10, d.troops)
       // Troops sitting at the cap stop regenerating: a full army attacks even an even match.
       if (ratio < p.minRatio && !(ready > 0.92 && ratio > 0.7)) continue
       const cost = B.ENEMY_COST + (d.troops / Math.max(1, d.pixels)) * B.DENSITY_COST
       const gain = (e.troops * p.commit) / cost
-      score = Math.sqrt(c.count) * Math.min(4, ratio) * p.aggression * Math.min(3, gain / Math.max(50, e.pixels * 0.05))
+      score = Math.sqrt(c.count) * Math.min(4, ratio) * p.aggression * temper.aggro * Math.min(3, gain / Math.max(50, e.pixels * 0.05))
+      if (e.persona === 'turtle' && t !== e.hitBy) score *= 0.3
+      if (e.persona === 'opportunist' && ratio > 2.5) score *= 1.8
       if (free) score *= 0.35 // rather grab free land than fight
       if (d.isPlayer) score *= p.hunt
       if (t === e.hitBy && s.time - e.hitAt < 120) score *= 1.6
@@ -127,11 +156,13 @@ function attack(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<numb
     if (score > bestScore) { bestScore = score; best = t }
   }
   const send = e.troops * p.commit
-  if (best === -2) {
-    // Nothing reachable on foot: land from our ports.
-    if (e.counts.port > 0) startAttack(s, w, e.id, -1, send * 0.6)
-    return
+  const sailing = s.boats.filter((b) => b.owner === e.id).length
+  // Islands, or crowded coasts with no free land: look across the water.
+  if ((best === -2 || (!free && draw(s) < 0.15 * temper.aggro)) && sailing < boatLimit(s, e.id) && e.troops > B.BOAT_MIN * 3) {
+    const spot = overseas(s, w, e, p.peace)
+    if (spot && launchBoat(s, w, e.id, spot[0], spot[1], send * 0.7).ok) return
   }
+  if (best === -2) return
   if (best < 0) { startAttack(s, w, e.id, -1, send * 0.75); return }
   if (mine.length >= p.maxAttacks && !mine.some((a) => a.target === best)) return
   const d = s.empires[best]
@@ -144,6 +175,11 @@ export function aiThink(s: GameState, w: World, id: number) {
   if (!e.pixels) return
   const found = contacts(s, w, e)
   const threat = s.attacks.filter((a) => a.target === id && a.lx >= 0).sort((a, b) => b.troops - a.troops)[0] ?? null
+  // Arm up while under attack, stand down to the temperament's level in peace.
+  e.armyShare = Math.min(0.7, PERSONA[e.persona].army + (threat ? 0.15 : 0))
   spend(s, w, e, p, found.size > 0, threat)
+  // Rich and threatened (or rich and idle): buy an army with the leftover treasury.
+  const offer = hireOffer(e)
+  if (offer.troops > 0 && e.gold > offer.cost * (threat ? 1.2 : 4)) hire(s, id)
   attack(s, w, e, p, found, threat)
 }

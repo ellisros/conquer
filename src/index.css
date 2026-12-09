@@ -11,6 +11,7 @@
   --color-pine: #1f4d36;
   --color-pine-hi: #2f7a55;
   --color-teal: #3ddc97;
+  --color-sky: #a39cff;
   --color-blood: #e5484d;
   --color-mute: #8b90a3;
 }
@@ -20,7 +21,7 @@ body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; user-
 canvas { display: block; touch-action: none; }
 
 @layer components {
-  .panel { background: rgb(27 28 37 / 0.94); border: 1px solid rgb(255 255 255 / 0.07); border-radius: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.45); backdrop-filter: blur(6px); }
+  .panel { background: rgb(22 23 31 / 0.86); border: 1px solid rgb(255 255 255 / 0.08); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.35); backdrop-filter: blur(8px); }
   .label { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #fff; }
   .muted { color: var(--color-mute); }
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; border-radius: 7px; border: 1px solid var(--color-edge); background: var(--color-panel2); padding: 0.6rem 1rem; font-size: 0.78rem; cursor: pointer; transition: filter .12s, transform .06s, background .12s; }
@@ -32,10 +33,27 @@ canvas { display: block; touch-action: none; }
   .btn-red { background: #4a1d20; border-color: var(--color-blood); color: #ffd6d8; }
   .chip { border: 1px solid var(--color-edge); background: var(--color-panel2); border-radius: 7px; padding: 0.4rem 0.7rem; font-weight: 800; font-size: 0.75rem; letter-spacing: 0.08em; cursor: pointer; }
   .chip[data-on="true"] { background: var(--color-gold-dim); border-color: var(--color-gold); color: var(--color-gold); }
-  input[type="range"] { accent-color: var(--color-gold); }
+  .btn-go { background: #2a2470; border-color: #5b4dff; color: #ecebff; }
+  .ibtn { display: inline-grid; place-items: center; height: 1.85rem; min-width: 1.85rem; border-radius: 6px; color: #d6d9e4; cursor: pointer; transition: background .12s, color .12s; }
+  .ibtn:hover { background: rgb(255 255 255 / 0.09); color: #fff; }
+  .ibtn[data-on="true"] { background: var(--color-gold-dim); color: var(--color-gold); }
+  .dock-btn { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.15rem; width: 3.4rem; height: 2.9rem; border-radius: 8px; border: 1px solid rgb(255 255 255 / 0.08); background: rgb(255 255 255 / 0.04); cursor: pointer; transition: background .12s, border-color .12s, transform .06s; }
+  .dock-btn:hover:not(:disabled) { background: rgb(255 255 255 / 0.1); border-color: rgb(255 255 255 / 0.18); }
+  .dock-btn:active:not(:disabled) { transform: translateY(1px); }
+  .dock-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .dock-btn[data-on="true"] { background: var(--color-gold-dim); border-color: var(--color-gold); color: var(--color-gold); }
+  .pill { display: inline-flex; align-items: center; gap: 0.4rem; border-radius: 999px; padding: 0.3rem 0.7rem; font-size: 0.72rem; font-weight: 800; background: rgb(22 23 31 / 0.88); border: 1px solid rgb(163 156 255 / 0.4); box-shadow: 0 4px 14px rgb(0 0 0 / 0.3); backdrop-filter: blur(6px); }
+  .pill-bad { border-color: rgb(229 72 77 / 0.6); background: rgb(60 16 20 / 0.88); }
+  .tip { pointer-events: none; position: absolute; z-index: 30; display: none; border-radius: 8px; border: 1px solid rgb(255 255 255 / 0.1); background: #15161d; padding: 0.7rem; box-shadow: 0 10px 30px rgb(0 0 0 / 0.5); }
+  .goal-done { background: rgb(61 220 151 / 0.1); animation: goal-done .6s ease-out; }
+  input[type="range"] { accent-color: var(--color-sky); height: 1rem; }
 }
 
 @keyframes pop-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 .pop-in { animation: pop-in .18s ease-out both; }
 @keyframes toast { 0% { opacity: 0; transform: translateY(10px); } 10%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; } }
 .toast { animation: toast 3.2s ease both; }
+@keyframes goal-done { 0% { background: rgb(61 220 151 / 0.45); transform: scale(1.03); } 100% { background: rgb(61 220 151 / 0.1); transform: none; } }
+@keyframes banner { 0% { opacity: 0; transform: translateY(-14px) scale(.96); } 8% { opacity: 1; transform: none; } 88% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-6px); } }
+.banner { animation: banner 3.2s cubic-bezier(.2,.8,.2,1) both; }
+@media (prefers-reduced-motion: reduce) { .pop-in, .toast, .banner, .goal-done { animation: none; } }

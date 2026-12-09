@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Game } from '../game/game'
+import { sound } from '../audio/sound'
 import { PixelView } from '../render/pixelView'
 import { BUILDINGS } from '../sim/balance'
 import { BUILDING_TYPES } from '../sim/types'
-import { Attacks, BuildBar, Controls, Feed, InfoPanel, Leaderboard, SpawnPanel, ToastView, Tooltip, TopBar, TroopBar } from './Hud'
-import { EndModal, PauseMenu, StatsModal } from './Modals'
+import { BannerView, Controls, Dock, Feed, Fronts, InfoPanel, Leaderboard, Objectives, SpawnPanel, ToastView, Tooltip, TopBar } from './Hud'
+import { EndModal, PauseMenu, SettingsModal, StatsModal } from './Modals'
 
 export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: () => void; onRematch: () => void }) {
   useSyncExternalStore(game.subscribe, game.getVersion)
@@ -13,6 +14,7 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
   const [tip, setTip] = useState<{ x: number; y: number; cx: number; cy: number } | null>(null)
   const [menu, setMenu] = useState(false)
   const [statsOpen, setStatsOpen] = useState(false)
+  const [settings, setSettings] = useState(false)
   const [watching, setWatching] = useState(false)
   const wasPaused = useRef(false)
   const menuOpen = useRef(false)
@@ -28,8 +30,9 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
     const c = game.state.buildings.find((b) => b.owner === 0 && b.type === 'city')
     const x = c ? c.x : p.pixels ? p.sx / p.pixels : game.state.config.startX
     const y = c ? c.y : p.pixels ? p.sy / p.pixels : game.state.config.startY
-    viewRef.current?.focus(x, y)
+    viewRef.current?.flyTo(x, y)
   }
+  const fly = (x: number, y: number) => viewRef.current?.flyTo(x, y)
 
   useEffect(() => {
     const view = new PixelView(canvas.current!, game)
@@ -56,7 +59,7 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
         if (game.ownerAt(x, y) !== 0) game.attackAt(x, y)
       },
     }
-    if (game.spawning) view.resetView(); else find()
+    if (game.spawning) view.resetView(); else { const p = game.player; view.focus(p.sx / Math.max(1, p.pixels), p.sy / Math.max(1, p.pixels)); sound.startMusic() }
     if (import.meta.env.DEV) Object.assign(window, { __game: game, __view: view })
 
     let last = performance.now()
@@ -82,12 +85,14 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
       } else if (e.key === 'Delete' && game.selectedBuilding >= 0) game.demolish(game.selectedBuilding)
       else if (e.key === '+' || e.key === '=') view.zoomBy(1.4)
       else if (e.key === '-') view.zoomBy(1 / 1.4)
+      else if (k === 'h') find()
     }
     window.addEventListener('keydown', key)
     return () => {
       cancelAnimationFrame(raf)
       window.removeEventListener('keydown', key)
       view.destroy()
+      game.dispose()
       game.save()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -97,38 +102,38 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
   return (
     <div className="relative h-full w-full" style={{ cursor: game.placing ? 'crosshair' : undefined }}>
       <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
-      <div className="pointer-events-none absolute inset-0 flex flex-col gap-3 p-3">
+      <div className="pointer-events-none absolute inset-0 flex flex-col gap-2 p-2.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <TopBar game={game} />
-          <Controls game={game} onStats={() => setStatsOpen(true)} onMenu={() => openMenu(true)} onFind={find} onZoom={(f) => viewRef.current?.zoomBy(f)} />
+          <Controls game={game} onStats={() => setStatsOpen(true)} onMenu={() => openMenu(true)} onFind={find} onZoom={(f) => viewRef.current?.zoomBy(f)} onSettings={() => setSettings(true)} />
         </div>
+        <div className="absolute inset-x-0 top-16 flex justify-center"><BannerView game={game} onFly={fly} /></div>
         {game.spawning && <SpawnPanel game={game} onRandom={() => {
           const w = game.world
           for (let i = 0; i < 400; i++) {
             const m = w.masses[Math.floor(Math.random() * Math.min(6, w.masses.length))]
             const p = m.samples[Math.floor(Math.random() * m.samples.length)]
-            if (!game.state.owner[p] && game.spawnAt(p % w.w, (p / w.w) | 0)) { viewRef.current?.focus(p % w.w, (p / w.w) | 0); break }
+            if (!game.state.owner[p] && game.spawnAt(p % w.w, (p / w.w) | 0)) { viewRef.current?.flyTo(p % w.w, (p / w.w) | 0); break }
           }
         }} />}
-        <div className="flex min-h-0 flex-1 items-start justify-between gap-3">
-          <div className="flex flex-col gap-3"><Attacks game={game} /><Feed game={game} /></div>
-          <div className="ml-auto flex flex-col items-end gap-3">
-            <Leaderboard game={game} />
+        <div className="flex min-h-0 flex-1 items-start justify-between gap-2">
+          {!game.spawning && <div className="flex flex-col gap-2"><Objectives game={game} /><Feed game={game} onFly={fly} /></div>}
+          <div className="ml-auto flex flex-col items-end gap-2">
+            <Leaderboard game={game} onFly={fly} />
             <InfoPanel game={game} />
           </div>
         </div>
-        <div className="flex flex-col items-center gap-2">
+        <div className="flex flex-col items-center gap-1.5">
           <ToastView game={game} />
-          {game.placing && <div className="panel px-3 py-1.5 text-xs font-bold text-gold">Click your land to place a {BUILDINGS[game.placing.type].name} · Esc to cancel</div>}
-          {!game.spawning && <div className="flex flex-wrap items-end justify-center gap-2">
-            <TroopBar game={game} />
-            <BuildBar game={game} />
-          </div>}
+          {game.placing && <div className="panel px-3 py-1 text-xs font-bold text-gold">Click your land to place a {BUILDINGS[game.placing.type].name} · Esc to cancel</div>}
+          {!game.spawning && <Fronts game={game} onFly={fly} />}
+          {!game.spawning && game.player.alive && <Dock game={game} />}
         </div>
       </div>
       <Tooltip game={game} tip={game.paused ? null : tip} />
       {menu && <PauseMenu game={game} onResume={() => openMenu(false)} onQuit={onQuit} />}
       {statsOpen && !menu && <StatsModal game={game} onClose={() => setStatsOpen(false)} />}
+      {settings && <SettingsModal onClose={() => setSettings(false)} />}
       {(game.state.over || eliminated) && !menu && (
         <EndModal game={game} onMenu={onQuit} onRematch={onRematch} onWatch={eliminated ? () => setWatching(true) : undefined} />
       )}

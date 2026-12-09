@@ -3,7 +3,7 @@ import { B, captureRate } from './balance'
 import { pushEvent } from './events'
 import { MinHeap } from './path'
 import { draw } from './rng'
-import { N4, N8, inBounds, isCoastal, setOwner, touches } from './territory'
+import { N4, N8, inBounds, setOwner, touches } from './territory'
 import type { Attack, GameState } from './types'
 
 export type ActionResult = { ok: true } | { ok: false; reason: string }
@@ -31,9 +31,9 @@ function pushPixel(s: GameState, w: World, a: Attack, p: number, depth: number) 
   a.heap!.push(key, p, depth)
 }
 
-/** (Re)builds the set of capturable pixels touching the attacker: land borders plus beachheads across water. */
+/** (Re)builds the set of capturable pixels touching the attacker's land. */
 export function seedAttack(s: GameState, w: World, a: Attack) {
-  a.heap = new MinHeap(); a.queued = new Map(); a.beach = new Set()
+  a.heap = new MinHeap(); a.queued = new Map()
   const e = s.empires[a.attacker]
   const tv = targetVal(a)
   for (const p of e.edge) {
@@ -44,22 +44,6 @@ export function seedAttack(s: GameState, w: World, a: Attack) {
       const q = ny * w.w + nx
       if (w.land[q] && s.owner[q] === tv) pushPixel(s, w, a, q, 0)
     }
-  }
-  if (e.counts.port > 0) {
-    const R = B.AMPHIBIOUS_RANGE
-    const cand: { p: number; d: number }[] = []
-    for (const b of s.buildings) {
-      if (b.type !== 'port' || b.owner !== a.attacker) continue
-      const home = w.mass[b.y * w.w + b.x]
-      for (let y = Math.max(0, b.y - R); y <= Math.min(w.h - 1, b.y + R); y++) for (let x = Math.max(0, b.x - R); x <= Math.min(w.w - 1, b.x + R); x++) {
-        const q = y * w.w + x
-        if (!w.land[q] || s.owner[q] !== tv || w.mass[q] === home || a.queued.has(q) || !isCoastal(w, x, y)) continue
-        const d = Math.hypot(x - b.x, y - b.y)
-        if (d <= R) cand.push({ p: q, d: a.fx >= 0 ? Math.hypot(x - a.fx, y - a.fy) : d })
-      }
-    }
-    cand.sort((m, n) => m.d - n.d)
-    for (const c of cand.slice(0, 40)) { a.beach.add(c.p); pushPixel(s, w, a, c.p, 0) }
   }
   a.reseedAt = s.time + 4
 }
@@ -74,10 +58,10 @@ export function startAttack(s: GameState, w: World, attacker: number, target: nu
   if (troops < B.MIN_ATTACK) return { ok: false, reason: 'Not enough troops' }
 
   const existing = s.attacks.find((a) => a.attacker === attacker && a.target === target)
-  const a: Attack = existing ?? { id: s.nextId++, attacker, target, troops: 0, startTroops: 0, captured: 0, fx, fy, acc: 0, amphibious: false, lx: -1, ly: -1, lr: 0 }
+  const a: Attack = existing ?? { id: s.nextId++, attacker, target, troops: 0, startTroops: 0, captured: 0, fx, fy, acc: 0, lx: -1, ly: -1, lr: 0 }
   if (existing) { a.fx = fx; a.fy = fy }
   seedAttack(s, w, a)
-  if (!a.heap!.size) return { ok: false, reason: 'No border contact — build a port to land across water' }
+  if (!a.heap!.size) return { ok: false, reason: 'No border there: click across water to send a boat' }
   e.troops -= troops
   a.troops += troops; a.startTroops += troops
   if (!existing) {
@@ -120,7 +104,7 @@ function nextPixel(s: GameState, w: World, a: Attack): number {
       const p = a.heap!.pop()
       if (a.queued!.get(p) !== key) continue // superseded by a better push
       a.queued!.delete(p)
-      if (s.owner[p] === tv && w.land[p] && (a.beach!.has(p) || touches(s, w, p, a.attacker + 1))) return p
+      if (s.owner[p] === tv && w.land[p] && touches(s, w, p, a.attacker + 1)) return p
     }
     if (s.time < (a.reseedAt ?? 0)) return -1
     seedAttack(s, w, a)
@@ -152,10 +136,14 @@ function stepAttack(s: GameState, w: World, a: Attack, dt: number): boolean {
     let cost = B.NEUTRAL_COST
     if (def) {
       cost = (B.ENEMY_COST + (def.troops / Math.max(1, def.pixels)) * B.DENSITY_COST) * postMultiplier(s, a.target, x, y)
-      def.troops = Math.max(0, def.troops - cost * B.KILL_RATIO)
+      // Soldiers are people: battle deaths come out of both populations.
+      const killed = Math.min(def.troops, cost * B.KILL_RATIO)
+      def.troops -= killed
+      def.pop = Math.max(0, def.pop - killed)
+      e.pop = Math.max(0, e.pop - cost)
       alertPosts(s, a.target, x, y)
     }
-    if (a.beach!.has(p)) cost *= B.AMPHIBIOUS_COST
+    // Into unclaimed land the "cost" are settlers: they leave the army but stay in the population.
     a.troops -= cost
     setOwner(s, w, p, a.attacker + 1)
     a.captured++

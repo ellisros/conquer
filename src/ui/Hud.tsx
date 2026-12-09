@@ -1,24 +1,38 @@
-import { Shuffle, Anchor, Building2, Coins, Crosshair, Factory, Locate, Menu, Pause, Play, Plus, Minus, Shield, Swords, Timer, Trash2, Undo2, Users, BarChart3, X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Anchor, BarChart3, Building2, Check, ChevronDown, ChevronUp, Coins, Crown, Factory, Locate, Menu, Minus, Pause, Play, Plus, Sailboat, Settings, Shield, Shuffle, Swords, Target, Trash2, UserPlus, Users, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { SPEEDS, type Game } from '../game/game'
-import { B, BUILDINGS } from '../sim/balance'
+import { B, BUILDINGS, RANKS } from '../sim/balance'
 import { costFor } from '../sim/buildings'
+import { goalValue } from '../sim/goals'
 import { PLAYER_ID } from '../sim/state'
-import { BUILDING_TYPES, type BuildingType, type Empire } from '../sim/types'
+import { BUILDING_TYPES, type BuildingType, type Empire, type Goal } from '../sim/types'
 import { clock, fmt } from './format'
 
 const pct = (n: number) => (n * 100).toFixed(n < 0.1 ? 2 : 1) + '%'
 const ICON: Record<BuildingType, typeof Building2> = { city: Building2, factory: Factory, port: Anchor, post: Shield }
-const Dot = ({ c }: { c: string }) => <span className="inline-block h-3 w-3 shrink-0 rounded-sm" style={{ background: c }} />
+const Dot = ({ c }: { c: string }) => <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] ring-1 ring-black/40" style={{ background: c }} />
 
-function Stat({ icon, label, value, sub, tone }: { icon: ReactNode; label: string; value: string; sub?: string; tone?: string }) {
+/** Rank insignia: chevrons, one per rank above Settlement. */
+export function Chevrons({ n, size = 14 }: { n: number; size?: number }) {
+  const rows = Math.min(n, 4)
   return (
-    <div className="flex items-center gap-2" title={label}>
+    <svg width={size} height={size} viewBox="0 0 20 20" aria-hidden className="shrink-0">
+      <circle cx="10" cy="10" r="9.5" fill="#1b2a1a" stroke="#f2c14e" strokeWidth="1" />
+      {Array.from({ length: rows }, (_, i) => {
+        const y = 10 + (i - (rows - 1) / 2) * 3.6 + 1
+        return <path key={i} d={`M5.5 ${y + 1.6} L10 ${y - 1.6} L14.5 ${y + 1.6}`} fill="none" stroke="#f2c14e" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      })}
+      {n > 4 && <circle cx="10" cy="3.6" r="1.2" fill="#f2c14e" />}
+    </svg>
+  )
+}
+
+function Stat({ icon, value, sub, tone, title }: { icon: ReactNode; value: string; sub?: string; tone?: string; title: string }) {
+  return (
+    <div className="flex items-center gap-1.5" title={title}>
       <span className="text-mute">{icon}</span>
-      <div>
-        <div className="label muted leading-none">{label}</div>
-        <div className={`text-lg font-black leading-tight tabular-nums ${tone ?? ''}`}>{value}{sub && <span className="ml-1 text-[0.68rem] font-bold text-mute">{sub}</span>}</div>
-      </div>
+      <span className={`text-sm font-black tabular-nums ${tone ?? ''}`}>{value}</span>
+      {sub && <span className="text-[0.66rem] font-bold tabular-nums text-mute">{sub}</span>}
     </div>
   )
 }
@@ -26,90 +40,161 @@ function Stat({ icon, label, value, sub, tone }: { icon: ReactNode; label: strin
 export function TopBar({ game }: { game: Game }) {
   const p = game.player
   const share = p.pixels / game.world.landCount
+  const next = RANKS[p.rank + 1]
+  const prev = RANKS[p.rank].share
+  const prog = next ? Math.max(0, Math.min(1, (share - prev) / (next.share - prev))) : 1
   return (
-    <div className="panel pointer-events-auto flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-2.5">
-      <div className="flex items-center gap-2 border-r border-white/10 pr-5" title="Your country">
-        <span className="h-8 w-2 rounded-sm" style={{ background: p.color }} />
-        <div>
-          <div className="label leading-none text-gold">You</div>
-          <div className="max-w-[9rem] truncate text-lg font-black leading-tight">{p.name}</div>
+    <div className="panel pointer-events-auto flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2">
+      <div className="flex items-center gap-2 border-r border-white/10 pr-4" title={next ? `Next rank: ${next.name} at ${pct(next.share)} of the world (+${next.reward} gold)` : 'Top rank'}>
+        <span className="h-7 w-1.5 rounded-sm" style={{ background: p.color }} />
+        <div className="min-w-[6.5rem]">
+          <div className="flex items-center gap-1.5 text-sm font-black leading-none"><Chevrons n={p.rank} />{RANKS[p.rank].name}</div>
+          <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-gold transition-[width] duration-500" style={{ width: `${prog * 100}%` }} /></div>
         </div>
       </div>
-      <Stat icon={<Coins size={18} />} label="Gold" value={fmt(p.gold)} sub={`${p.income >= 0 ? '+' : ''}${p.income.toFixed(1)}/s`} tone="text-gold" />
-      <Stat icon={<Users size={18} />} label="Population" value={fmt(p.pop)} sub={`/ ${fmt(p.maxPop)}`} />
-      <Stat icon={<Swords size={18} />} label="Troops" value={fmt(p.troops)} sub={`/ ${fmt(p.troopCap)}`} tone="text-teal" />
-      <Stat icon={<Crosshair size={18} />} label="Land" value={pct(share)} sub={`win ${B.WIN_SHARE * 100}%`} />
-      <Stat icon={<Timer size={18} />} label="Time" value={clock(game.state.time)} />
+      <Stat icon={<Coins size={15} />} value={fmt(p.gold)} sub={`+${p.income.toFixed(1)}/s`} tone="text-gold" title="Gold and income per second (from workers, trade and factories)" />
+      <Stat icon={<Swords size={15} />} value={fmt(p.troops)} sub={`/ ${fmt(p.troopCap)}`} tone="text-sky" title="Troops at home / training target (set by Army share)" />
+      <Stat icon={<Users size={15} />} value={fmt(p.pop)} sub={`/ ${fmt(p.maxPop)}`} title="Population (troops included) / maximum" />
+      <Stat icon={<Target size={15} />} value={pct(share)} sub={`win ${B.WIN_SHARE * 100}%`} title="Share of all land" />
+      <span className="text-xs font-bold tabular-nums text-mute" title="Match time">{clock(game.state.time)}</span>
     </div>
   )
 }
 
-export function Controls({ game, onStats, onMenu, onFind, onZoom }: { game: Game; onStats: () => void; onMenu: () => void; onFind: () => void; onZoom: (f: number) => void }) {
+export function Controls({ game, onStats, onMenu, onFind, onZoom, onSettings }: { game: Game; onStats: () => void; onMenu: () => void; onFind: () => void; onZoom: (f: number) => void; onSettings: () => void }) {
   return (
-    <div className="panel pointer-events-auto flex items-center gap-1.5 p-1.5">
-      <button className="btn px-2.5" title="Zoom out (-)" onClick={() => onZoom(1 / 1.5)}><Minus size={16} /></button>
-      <button className="btn px-2.5" title="Zoom in (+)" onClick={() => onZoom(1.5)}><Plus size={16} /></button>
-      <button className="btn px-2.5" title="Find my country" onClick={onFind}><Locate size={16} /></button>
-      <div className="mx-1 h-6 w-px bg-white/10" />
-      <button className="btn px-2.5" title="Pause (Space)" onClick={() => game.setPaused(!game.paused)}>{game.paused ? <Play size={16} /> : <Pause size={16} />}</button>
-      {SPEEDS.map((s, i) => <button key={s} className="chip px-2" title={`Speed (${i + 1})`} data-on={!game.paused && game.speed === s} onClick={() => game.setSpeed(s)}>{s}×</button>)}
-      <div className="mx-1 h-6 w-px bg-white/10" />
-      <button className="btn px-2.5" title="Stats (Tab)" onClick={onStats}><BarChart3 size={16} /></button>
-      <button className="btn px-2.5" title="Menu (Esc)" onClick={onMenu}><Menu size={16} /></button>
+    <div className="panel pointer-events-auto flex items-center gap-1 p-1">
+      <button className="ibtn" title="Zoom out (-)" onClick={() => onZoom(1 / 1.5)}><Minus size={15} /></button>
+      <button className="ibtn" title="Zoom in (+)" onClick={() => onZoom(1.5)}><Plus size={15} /></button>
+      <button className="ibtn" title="Find my country (H)" onClick={onFind}><Locate size={15} /></button>
+      <div className="mx-0.5 h-5 w-px bg-white/10" />
+      <button className="ibtn" title="Pause (Space)" onClick={() => game.setPaused(!game.paused)}>{game.paused ? <Play size={15} /> : <Pause size={15} />}</button>
+      {SPEEDS.map((s, i) => <button key={s} className="ibtn w-7 text-[0.7rem] font-black" title={`Speed ${s}× (${i + 1})`} data-on={!game.paused && game.speed === s} onClick={() => game.setSpeed(s)}>{s}×</button>)}
+      <div className="mx-0.5 h-5 w-px bg-white/10" />
+      <button className="ibtn" title="World stats (Tab)" onClick={onStats}><BarChart3 size={15} /></button>
+      <button className="ibtn" title="Sound settings" onClick={onSettings}><Settings size={15} /></button>
+      <button className="ibtn" title="Menu (Esc)" onClick={onMenu}><Menu size={15} /></button>
     </div>
   )
 }
 
-export function Leaderboard({ game }: { game: Game }) {
+export function Leaderboard({ game, onFly }: { game: Game; onFly: (x: number, y: number) => void }) {
+  const [open, setOpen] = useState(true)
   const { state, world } = game
   const ranked = [...state.empires].filter((e) => e.alive).sort((a, b) => b.pixels - a.pixels)
-  const top = ranked.slice(0, 6)
-  if (!top.some((e) => e.id === PLAYER_ID) && game.player.alive) top.push(game.player)
+  const top = ranked.slice(0, 5)
+  const myRank = ranked.indexOf(game.player) + 1
+  if (!top.includes(game.player) && game.player.alive) top.push(game.player)
   return (
-    <div className="panel pointer-events-auto w-60 p-3">
-      <div className="label muted mb-1.5">World control · {ranked.length} left</div>
-      <div className="relative mb-2.5 h-3 overflow-hidden rounded-sm bg-black/60">
+    <div className="panel pointer-events-auto w-56 px-2.5 py-2">
+      <button className="flex w-full items-center justify-between" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="label muted">Leaderboard · {ranked.length} alive</span>
+        {open ? <ChevronUp size={14} className="text-mute" /> : <ChevronDown size={14} className="text-mute" />}
+      </button>
+      <div className="relative mt-1.5 h-2 overflow-hidden rounded-full bg-black/50" title={`Victory at ${B.WIN_SHARE * 100}% of the world`}>
         <div className="absolute inset-y-0 left-0 flex">
           {ranked.slice(0, 10).map((e) => <div key={e.id} style={{ width: `${(e.pixels / world.landCount) * 100}%`, background: e.color }} />)}
         </div>
-        <div className="absolute inset-y-0 w-0.5 bg-gold" style={{ left: `${B.WIN_SHARE * 100}%` }} title="Victory line" />
+        <div className="absolute inset-y-0 w-0.5 bg-gold" style={{ left: `${B.WIN_SHARE * 100}%` }} />
       </div>
-      <ul className="flex flex-col gap-0.5">
-        {top.map((e) => (
-          <li key={e.id}>
-            <button className={`flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-xs font-bold hover:bg-white/5 ${e.id === PLAYER_ID ? 'bg-white/5 text-gold' : ''}`}
-              onClick={() => { const a = e.edge[0]; if (a !== undefined) game.select(a % world.w, (a / world.w) | 0) }}>
-              <Dot c={e.color} /><span className="min-w-0 flex-1 truncate">{e === ranked[0] ? '👑 ' : ''}{e.name}</span><span className="tabular-nums text-mute">{pct(e.pixels / world.landCount)}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {open && (
+        <ul className="mt-1.5 flex flex-col">
+          {top.map((e) => {
+            const r = ranked.indexOf(e) + 1
+            return (
+              <li key={e.id}>
+                <button className={`flex w-full items-center gap-2 rounded px-1.5 py-[3px] text-left text-xs font-bold transition-colors hover:bg-white/8 ${e.id === PLAYER_ID ? 'bg-sky/10 text-sky' : ''}`}
+                  onClick={() => { game.selEmpire = e.id; game.notify(); onFly(e.sx / Math.max(1, e.pixels), e.sy / Math.max(1, e.pixels)) }}>
+                  <span className="w-4 text-right text-[0.62rem] tabular-nums text-mute">{r}</span>
+                  <Dot c={e.color} />
+                  <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                  {r === 1 && <Crown size={11} className="text-gold" />}
+                  <span className="tabular-nums text-mute">{pct(e.pixels / world.landCount)}</span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {!open && game.player.alive && <div className="mt-1 text-[0.7rem] font-bold text-sky">You are #{myRank}</div>}
     </div>
   )
 }
 
-export function Attacks({ game }: { game: Game }) {
-  const list = game.state.attacks.filter((a) => a.attacker === PLAYER_ID || a.target === PLAYER_ID)
-  if (!list.length) return null
-  const nm = (id: number) => (id < 0 ? 'Unclaimed land' : game.state.empires[id].name)
+function goalProgress(g: Goal, e: Empire, game: Game) {
+  const v = goalValue(g, e, game.world)
+  const f = Math.max(0, Math.min(1, v / g.target))
+  const label = g.kind === 'share' ? `${pct(v)} / ${pct(g.target)}` : `${fmt(Math.min(v, g.target))} / ${fmt(g.target)}`
+  return { f, label }
+}
+
+export function Objectives({ game }: { game: Game }) {
+  const [open, setOpen] = useState(true)
+  const goals = game.state.goals
+  if (!goals.length || !game.player.alive) return null
   return (
-    <div className="panel pointer-events-auto w-60 p-3">
-      <div className="label muted mb-1.5 flex items-center gap-1.5"><Swords size={12} /> Fronts</div>
-      <ul className="flex flex-col gap-1.5">
-        {list.map((a) => {
-          const out = a.attacker === PLAYER_ID
-          return (
-            <li key={a.id} className={`rounded border px-2 py-1.5 text-xs font-bold ${out ? 'border-white/10' : 'border-blood/60 bg-blood/10'}`}>
-              <div className="flex items-center gap-1.5">
-                {out ? <span className="text-teal">→</span> : <span className="text-blood">←</span>}
-                <span className="min-w-0 flex-1 truncate">{out ? nm(a.target) : nm(a.attacker)}</span>
-                {out && <button className="rounded p-1 hover:bg-white/10" title="Retreat: troops return home" onClick={() => game.retreat(a.id)}><Undo2 size={13} /></button>}
-              </div>
-              <div className="mt-0.5 flex justify-between text-[0.68rem] text-mute"><span>{fmt(a.troops)} troops</span><span>+{fmt(a.captured)} px</span></div>
-            </li>
-          )
-        })}
-      </ul>
+    <div className="panel pointer-events-auto w-56 px-2.5 py-2">
+      <button className="flex w-full items-center justify-between" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="label muted">Objectives · {game.state.goalsDone} done</span>
+        {open ? <ChevronUp size={14} className="text-mute" /> : <ChevronDown size={14} className="text-mute" />}
+      </button>
+      {open && (
+        <ul className="mt-1.5 flex flex-col gap-1.5">
+          {goals.map((g) => {
+            const { f, label } = goalProgress(g, game.player, game)
+            return (
+              <li key={g.id} className={`goal rounded-md px-2 py-1.5 ${g.done ? 'goal-done' : 'bg-white/[0.03]'}`}>
+                <div className="flex items-start gap-1.5 text-[0.72rem] font-bold leading-tight">
+                  {g.done ? <Check size={13} className="mt-px shrink-0 text-teal" /> : <span className="mt-[3px] h-2 w-2 shrink-0 rounded-full border border-mute" />}
+                  <span className="flex-1">{g.text}</span>
+                  <span className="flex shrink-0 items-center gap-0.5 text-gold"><Coins size={10} />{g.reward}</span>
+                </div>
+                <div className="mt-1 flex items-center gap-2">
+                  <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/10"><div className={`h-full rounded-full transition-[width] duration-500 ${g.done ? 'bg-teal' : 'bg-gold'}`} style={{ width: `${(g.done ? 1 : f) * 100}%` }} /></div>
+                  <span className="text-[0.6rem] font-bold tabular-nums text-mute">{label}</span>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** Active fronts and boats as compact pills above the dock, like a tray. */
+export function Fronts({ game, onFly }: { game: Game; onFly: (x: number, y: number) => void }) {
+  const { state } = game
+  const fronts = state.attacks.filter((a) => a.attacker === PLAYER_ID || a.target === PLAYER_ID)
+  const boats = state.boats.filter((b) => b.owner === PLAYER_ID || b.target === PLAYER_ID)
+  if (!fronts.length && !boats.length) return null
+  const nm = (id: number) => (id < 0 ? 'Unclaimed land' : state.empires[id].name)
+  return (
+    <div className="pointer-events-auto flex max-w-[min(56rem,96vw)] flex-wrap justify-center gap-1.5">
+      {fronts.map((a) => {
+        const out = a.attacker === PLAYER_ID
+        return (
+          <div key={a.id} className={`pill pop-in ${out ? '' : 'pill-bad'}`}>
+            <button className="flex items-center gap-1.5" title="Show on map" onClick={() => a.lx >= 0 && onFly(a.lx, a.ly)}>
+              <Swords size={12} className={out ? 'text-sky' : 'text-blood'} />
+              <span className="tabular-nums">{fmt(a.troops)}</span>
+              <span className="max-w-[9rem] truncate font-semibold text-white/75">{out ? nm(a.target) : `${nm(a.attacker)} attacking`}</span>
+            </button>
+            {out && <button className="-mr-1 rounded-full p-0.5 hover:bg-white/15" title="Retreat: surviving troops return home" onClick={() => game.retreat(a.id)}><X size={12} /></button>}
+          </div>
+        )
+      })}
+      {boats.map((b) => {
+        const out = b.owner === PLAYER_ID
+        return (
+          <button key={b.id} className={`pill pop-in ${out ? '' : 'pill-bad'}`} title="Show on map" onClick={() => onFly(b.x, b.y)}>
+            <Sailboat size={12} className={out ? 'text-sky' : 'text-blood'} />
+            <span className="tabular-nums">{fmt(b.troops)}</span>
+            <span className="max-w-[9rem] truncate font-semibold text-white/75">{out ? `to ${nm(b.target)}` : `${nm(b.owner)} by sea`}</span>
+            <span className="tabular-nums text-mute">{Math.round((b.dist / b.len) * 100)}%</span>
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -120,14 +205,19 @@ function Row({ k, v }: { k: string; v: ReactNode }) {
 
 function EmpireCard({ e, game }: { e: Empire; game: Game }) {
   const you = e.id === PLAYER_ID
+  const me = game.player
+  const odds = !you && e.troops > 0 ? game.commit() / e.troops : 0
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-center gap-2"><Dot c={e.color} /><span className="text-base font-black">{e.name}</span>{you && <span className="label text-gold">You</span>}</div>
+      <div className="flex items-center gap-2"><Dot c={e.color} /><span className="truncate text-base font-black">{e.name}</span>{e.rank > 0 && <Chevrons n={e.rank} />}</div>
+      {!you && <div className="text-[0.7rem] italic text-mute">{game.persona(e.id).label}: {game.persona(e.id).blurb}</div>}
       <Row k="Land" v={`${fmt(e.pixels)} px · ${pct(e.pixels / game.world.landCount)}`} />
+      <Row k="Troops" v={<span className={!you && me.troops > 0 ? (e.troops > me.troops * 1.5 ? 'text-blood' : e.troops < me.troops * 0.6 ? 'text-teal' : '') : ''}>{fmt(e.troops)}</span>} />
       <Row k="Population" v={fmt(e.pop)} />
-      <Row k="Troops" v={fmt(e.troops)} />
       {you && <Row k="Gold" v={fmt(e.gold)} />}
-      <Row k="Buildings" v={`${e.counts.city} cities · ${e.counts.factory} factories · ${e.counts.port} ports · ${e.counts.post} posts`} />
+      {e.kills > 0 && <Row k="Countries destroyed" v={e.kills} />}
+      <Row k="Buildings" v={`${e.counts.city}C · ${e.counts.factory}F · ${e.counts.port}P · ${e.counts.post}D`} />
+      {!you && odds > 0 && <div className={`text-[0.68rem] font-bold ${odds >= 1.5 ? 'text-teal' : odds >= 0.7 ? 'text-gold' : 'text-blood'}`}>{odds >= 1.5 ? 'Your strike force outnumbers them' : odds >= 0.7 ? 'Even fight: expect heavy losses' : 'They badly outnumber your strike force'}</div>}
     </div>
   )
 }
@@ -141,6 +231,12 @@ export function InfoPanel({ game }: { game: Game }) {
   const close = () => game.clearSelection()
   const mine = owner === PLAYER_ID
   const commit = game.commit()
+  const sea = land && !mine && game.overseas(px.x, px.y)
+  const go = (label: string) => (
+    <button className="btn btn-go mt-1" disabled={commit < (sea ? B.BOAT_MIN : B.MIN_ATTACK)} onClick={() => game.attackAt(px.x, px.y)}>
+      {sea ? <Sailboat size={14} /> : <Swords size={14} />} {sea ? 'Invade by boat' : label} · {fmt(commit)}
+    </button>
+  )
   let body: ReactNode
   if (b) {
     const info = BUILDINGS[b.type]
@@ -149,37 +245,34 @@ export function InfoPanel({ game }: { game: Game }) {
     const own = b.owner === PLAYER_ID
     body = (
       <div className="flex flex-col gap-1.5">
-        <div className="flex items-center gap-2"><Icon size={20} className="text-gold" /><span className="text-base font-black">{info.name}</span><Dot c={state.empires[b.owner].color} /></div>
-        <div className="text-xs text-mute">{state.empires[b.owner].name}{own ? ' (you)' : ''}</div>
-        <p className="text-xs leading-snug">{info.blurb}</p>
+        <div className="flex items-center gap-2"><Icon size={18} className="text-gold" /><span className="text-base font-black">{info.name}</span><Dot c={state.empires[b.owner].color} /></div>
+        <div className="text-xs text-mute">{own ? 'Yours' : state.empires[b.owner].name}</div>
+        <p className="text-xs leading-snug text-white/80">{info.blurb}</p>
         {b.type === 'post' && <Row k="Range" v={`${B.POST_RADIUS}px (shown on map)`} />}
         {b.type === 'factory' && <Row k="Rail links" v={links} />}
-        {b.type === 'port' && <Row k="Ships at sea" v={state.ships.filter((s) => s.from === b.id).length} />}
+        {b.type === 'port' && <Row k="Trade ships at sea" v={state.ships.filter((s) => s.from === b.id).length} />}
         {b.type === 'city' && <Row k="Max population" v={`+${fmt(B.CITY_POP)}`} />}
         {own && <button className="btn btn-red mt-1" onClick={() => game.demolish(b.id)}><Trash2 size={14} /> Demolish · +{Math.round(BUILDINGS[b.type].base * BUILDINGS[b.type].growth ** Math.max(0, state.empires[b.owner].counts[b.type] - 1) * B.DEMOLISH_REFUND)}g</button>}
-        {!own && <button className="btn btn-green mt-1" disabled={commit < B.MIN_ATTACK} onClick={() => game.attackAt(px.x, px.y)}><Swords size={14} /> Attack · {fmt(commit)}</button>}
+        {!own && game.player.alive && go('Attack')}
       </div>
     )
   } else if (!land) {
     body = <div className="text-sm font-black">Open water</div>
   } else {
-    const status = owner < 0 ? 'Unclaimed' : game.contested(px.x, px.y, owner) ? 'Contested — front line' : mine ? 'Your territory' : 'Enemy territory'
+    const contested = owner >= 0 && game.contested(px.x, px.y, owner)
+    const status = owner < 0 ? 'Unclaimed land' : contested ? 'Front line' : mine ? 'Your territory' : 'Foreign territory'
     body = (
       <div className="flex flex-col gap-2">
-        <div className={`label ${status.startsWith('Contested') ? 'text-blood' : mine ? 'text-teal' : owner < 0 ? 'text-mute' : 'text-gold'}`}>{status}</div>
-        {owner >= 0 ? <EmpireCard e={state.empires[owner]} game={game} /> : <p className="text-xs text-mute">Free land. Expand into it to grow your population and income.</p>}
-        {!mine && player(game) && (
-          <button className="btn btn-green" disabled={commit < B.MIN_ATTACK} onClick={() => game.attackAt(px.x, px.y)}>
-            <Swords size={14} /> {owner < 0 ? 'Expand here' : 'Attack'} · {fmt(commit)}
-          </button>
-        )}
+        <div className={`label ${contested ? 'text-blood' : mine ? 'text-sky' : owner < 0 ? 'text-mute' : 'text-gold'}`}>{status}</div>
+        {owner >= 0 ? <EmpireCard e={state.empires[owner]} game={game} /> : <p className="text-xs text-mute">Free land. Settling it is cheap and grows your population and income.</p>}
+        {!mine && game.player.alive && go(owner < 0 ? 'Expand here' : 'Attack')}
       </div>
     )
   }
   return (
     <div className="panel pointer-events-auto pop-in w-60 p-3">
       <div className="mb-2 flex items-center justify-between">
-        <span className="label muted tabular-nums">{b ? 'Building' : 'Tile'} · {px.x}, {px.y}</span>
+        <span className="label muted tabular-nums">{b ? 'Building' : 'Location'} · {px.x}, {px.y}</span>
         <button className="rounded p-1 hover:bg-white/10" onClick={close} aria-label="Close"><X size={14} /></button>
       </div>
       {body}
@@ -187,12 +280,10 @@ export function InfoPanel({ game }: { game: Game }) {
   )
 }
 
-const player = (g: Game) => g.player.alive
-
 export function BuildBar({ game }: { game: Game }) {
   const p = game.player
   return (
-    <div className="panel pointer-events-auto flex items-stretch gap-1.5 p-1.5">
+    <div className="flex items-stretch gap-1">
       {BUILDING_TYPES.map((t) => {
         const info = BUILDINGS[t]
         const cost = costFor(game.state, PLAYER_ID, t)
@@ -201,16 +292,16 @@ export function BuildBar({ game }: { game: Game }) {
         const broke = p.gold < cost
         return (
           <div key={t} className="group relative">
-            <button className="chip flex w-[5.2rem] flex-col items-center gap-0.5 py-1.5 sm:w-24" data-on={on} onClick={() => game.startPlacing(t)}>
-              <Icon size={20} />
-              <span className="text-[0.62rem] tracking-wider">{info.name.toUpperCase()}</span>
-              <span className={`flex items-center gap-0.5 text-xs ${broke ? 'text-blood' : 'text-gold'}`}><Coins size={11} />{cost}</span>
-              <span className="absolute right-1 top-0.5 text-[0.55rem] text-mute">{info.key}</span>
+            <button className="dock-btn" data-on={on} aria-label={`Build ${info.name} (${info.key})`} onClick={() => game.startPlacing(t)}>
+              <Icon size={17} />
+              <span className={`flex items-center gap-0.5 text-[0.66rem] font-black tabular-nums ${broke ? 'text-blood' : 'text-gold'}`}>{fmt(cost)}</span>
+              <span className="absolute right-1 top-0.5 text-[0.5rem] font-black text-mute">{info.key}</span>
+              {p.counts[t] > 0 && <span className="absolute left-1 top-0.5 text-[0.5rem] font-black text-white/60">{p.counts[t]}</span>}
             </button>
-            <div className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-2 hidden w-60 -translate-x-1/2 rounded-md border border-edge bg-[#201f23] p-3 shadow-xl group-hover:block">
-              <div className="text-sm font-black">{info.name} <span className="text-gold">· {cost} gold</span></div>
+            <div className="tip bottom-full left-1/2 mb-2 w-60 -translate-x-1/2 group-hover:block">
+              <div className="text-sm font-black">{info.name} <span className="text-gold">· {fmt(cost)} gold</span></div>
               <p className="mt-1 text-xs leading-snug text-mute">{info.blurb}</p>
-              <p className="mt-1 text-[0.65rem] font-bold text-mute">Owned: {p.counts[t]} · next costs {Math.round(cost * info.growth)}</p>
+              <p className="mt-1 text-[0.65rem] font-bold text-mute">Owned: {p.counts[t]} · next costs {fmt(Math.round(cost * info.growth))}</p>
             </div>
           </div>
         )
@@ -219,15 +310,46 @@ export function BuildBar({ game }: { game: Game }) {
   )
 }
 
-export function TroopBar({ game }: { game: Game }) {
+/**
+ * The army dock: how much of the population serves (training target vs income), how much of the
+ * army each order sends, and mercenaries for gold.
+ */
+export function ArmyDock({ game }: { game: Game }) {
+  const p = game.player
+  const offer = game.hireOffer
+  const share = Math.round(p.armyShare * 100)
   return (
-    <div className="panel pointer-events-auto flex w-56 flex-col gap-1 px-3 py-2">
-      <div className="flex items-baseline justify-between">
-        <span className="label muted">Send</span>
-        <span className="text-sm font-black tabular-nums text-teal">{game.troopPct}% · {fmt(game.commit())}</span>
+    <div className="flex items-center gap-3">
+      <label className="flex w-36 flex-col gap-0.5" title="Army share: the part of your population kept under arms. Higher trains more troops; the rest work and pay taxes.">
+        <span className="flex items-baseline justify-between"><span className="label muted">Army</span><span className="text-xs font-black tabular-nums text-sky">{share}%</span></span>
+        <input type="range" min={10} max={70} step={5} value={share} onChange={(e) => game.setArmyShare(+e.target.value / 100)} aria-label="Army share" />
+        <span className="text-[0.58rem] font-bold text-mute">{share <= 25 ? 'Economy first' : share >= 50 ? 'War footing' : 'Balanced'}</span>
+      </label>
+      <label className="flex w-36 flex-col gap-0.5" title="Troops sent with each attack or boat">
+        <span className="flex items-baseline justify-between"><span className="label muted">Send</span><span className="text-xs font-black tabular-nums text-sky">{game.troopPct}% · {fmt(game.commit())}</span></span>
+        <input type="range" min={5} max={100} step={5} value={game.troopPct} onChange={(e) => game.setTroopPct(+e.target.value)} aria-label="Troops to send" />
+        <span className="text-[0.58rem] font-bold text-mute">Boats {game.boatsOut}/{game.boatCap}</span>
+      </label>
+      <div className="group relative">
+        <button className="dock-btn w-16" disabled={offer.troops < 10 || p.gold < offer.cost} onClick={() => game.hire()} aria-label="Hire mercenaries">
+          <UserPlus size={16} />
+          <span className="text-[0.62rem] font-black tabular-nums text-gold">{fmt(offer.cost)}</span>
+        </button>
+        <div className="tip bottom-full left-1/2 mb-2 w-56 -translate-x-1/2 group-hover:block">
+          <div className="text-sm font-black">Hire mercenaries</div>
+          <p className="mt-1 text-xs leading-snug text-mute">{offer.troops >= 10 ? `+${fmt(offer.troops)} troops right now for ${fmt(offer.cost)} gold.` : 'Your army is already as big as your people allow.'} Mercenaries are expensive; use them to win a decisive battle.</p>
+        </div>
       </div>
-      <input type="range" min={5} max={100} step={5} value={game.troopPct} onChange={(e) => game.setTroopPct(+e.target.value)} />
-      <div className="text-[0.62rem] leading-tight text-mute">Pick an enemy or free tile, then press Attack (or double-click). More troops capture faster.</div>
+    </div>
+  )
+}
+
+export function Dock({ game }: { game: Game }) {
+  return (
+    <div className="panel pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-3 py-2">
+      <ArmyDock game={game} />
+      <div className="h-9 w-px bg-white/10" />
+      <BuildBar game={game} />
     </div>
   )
 }
@@ -236,8 +358,8 @@ export function SpawnPanel({ game, onRandom }: { game: Game; onRandom: () => voi
   const placed = game.player.pixels > 0
   return (
     <div className="panel pointer-events-auto pop-in mx-auto flex flex-col items-center gap-2 px-5 py-3 text-center">
-      <div className="text-lg font-black tracking-wide text-gold">CHOOSE YOUR STARTING LOCATION</div>
-      <p className="max-w-md text-xs text-mute">Click any free land. {game.state.empires.length - 1} rival countries are already on the map. Near the coast means ports early; near rivals means a fight early; open land means room to grow.</p>
+      <div className="text-base font-black tracking-wide text-gold">CHOOSE YOUR STARTING LOCATION</div>
+      <p className="max-w-md text-xs text-mute">Click any free land. {game.state.empires.length - 1} rival countries are already on the map. Coasts mean ports and boats early, rivals nearby mean a fight early, open land means room to grow.</p>
       <div className="flex gap-2">
         <button className="btn" onClick={onRandom}><Shuffle size={14} /> Random spot</button>
         <button className="btn btn-gold" disabled={!placed} onClick={() => game.begin()}><Play size={14} fill="currentColor" /> {placed ? 'Start (Enter)' : 'Pick a spot first'}</button>
@@ -246,26 +368,45 @@ export function SpawnPanel({ game, onRandom }: { game: Game; onRandom: () => voi
   )
 }
 
-export function Feed({ game }: { game: Game }) {
+export function Feed({ game, onFly }: { game: Game; onFly: (x: number, y: number) => void }) {
   const now = game.state.time
-  const items = game.feed.filter((f) => now - f.t < 45)
+  const items = game.feed.filter((f) => now - f.t < 40).slice(0, 5)
   if (!items.length) return null
+  const tone = (t: string) => (t === 'bad' ? 'border-l-blood text-red-200' : t === 'good' ? 'border-l-teal text-green-100' : t === 'gold' ? 'border-l-gold text-amber-100' : 'border-l-white/20 text-white/80')
   return (
-    <ul className="flex w-60 flex-col gap-1">
+    <ul className="flex w-56 flex-col gap-1">
       {items.map((f) => (
-        <li key={f.id} className={`pop-in rounded-md bg-black/55 px-2.5 py-1 text-[0.7rem] font-bold ${f.tone === 'bad' ? 'text-red-300' : f.tone === 'good' ? 'text-green-200' : 'text-white/85'}`} style={{ opacity: 1 - Math.max(0, now - f.t - 30) / 15 }}>
-          {f.text}
+        <li key={f.id} className="pop-in" style={{ opacity: 1 - Math.max(0, now - f.t - 28) / 12 }}>
+          <button className={`pointer-events-auto w-full rounded-r-md border-l-2 bg-black/45 px-2 py-1 text-left text-[0.68rem] font-bold leading-snug backdrop-blur-sm ${tone(f.tone)} ${f.x !== undefined ? 'hover:bg-black/65' : 'cursor-default'}`}
+            onClick={() => f.x !== undefined && onFly(f.x, f.y!)}>
+            {f.text}
+          </button>
         </li>
       ))}
     </ul>
   )
 }
 
+export function BannerView({ game, onFly }: { game: Game; onFly: (x: number, y: number) => void }) {
+  const b = game.banners[0]
+  if (!b) return null
+  const ring = b.tone === 'gold' ? 'border-gold/60' : b.tone === 'bad' ? 'border-blood/60' : b.tone === 'good' ? 'border-teal/60' : 'border-white/20'
+  return (
+    <button key={b.id} className={`banner panel pointer-events-auto mx-auto flex items-center gap-3 border px-4 py-2 ${ring}`} onClick={() => b.x !== undefined && onFly(b.x, b.y!)}>
+      <span className={`grid h-8 w-8 place-items-center rounded-full text-base ${b.tone === 'gold' ? 'bg-gold/20 text-gold' : 'bg-white/10'}`}>{b.icon}</span>
+      <span className="text-left">
+        <span className="block text-sm font-black tracking-wide">{b.title}</span>
+        <span className="block text-[0.7rem] font-bold text-mute">{b.sub}</span>
+      </span>
+    </button>
+  )
+}
+
 export function ToastView({ game }: { game: Game }) {
   const t = game.toast
   if (!t) return null
-  const tone = t.tone === 'bad' ? 'border-blood text-red-200' : t.tone === 'good' ? 'border-teal text-green-100' : 'border-edge'
-  return <div key={t.id} className={`toast panel px-4 py-2 text-sm font-bold ${tone}`}>{t.text}</div>
+  const tone = t.tone === 'bad' ? 'border-blood/70 text-red-100' : t.tone === 'good' ? 'border-teal/70 text-green-50' : 'border-white/15'
+  return <div key={t.id} className={`toast panel px-3.5 py-1.5 text-xs font-bold ${tone}`}>{t.text}</div>
 }
 
 export function Tooltip({ game, tip }: { game: Game; tip: { x: number; y: number; cx: number; cy: number } | null }) {
@@ -274,12 +415,21 @@ export function Tooltip({ game, tip }: { game: Game; tip: { x: number; y: number
   const land = game.isLand(x, y)
   const owner = land ? game.ownerAt(x, y) : -1
   const b = game.state.buildings.find((o) => (o.x - x) ** 2 + (o.y - y) ** 2 < 25)
-  const label = b ? BUILDINGS[b.type].name : !land ? 'Open water' : owner < 0 ? 'Unclaimed land' : game.state.empires[owner].name
-  const color = owner >= 0 ? game.state.empires[owner].color : '#8b90a3'
+  const e = owner >= 0 ? game.state.empires[owner] : null
+  const label = b ? BUILDINGS[b.type].name : !land ? 'Open water' : e ? e.name : 'Unclaimed land'
+  const color = e ? e.color : '#8b90a3'
+  let hint = ''
+  if (game.spawning) hint = land && owner < 0 ? 'Click to start here' : ''
+  else if (owner === PLAYER_ID) hint = 'Your territory'
+  else if (land) {
+    const sea = game.overseas(x, y)
+    hint = owner >= 0 && game.contested(x, y, owner) ? 'Front line' : `Double-click to ${sea ? 'invade by boat' : owner < 0 ? 'expand' : 'attack'}`
+  }
   return (
-    <div className="pointer-events-none fixed z-20 rounded-md border border-edge bg-[#201f23] px-3 py-2 text-xs shadow-xl" style={{ left: Math.min(tip.cx + 14, window.innerWidth - 200), top: tip.cy + 14 }}>
-      <div className="flex items-center gap-2 font-black">{land && <Dot c={color} />}{label}{b && owner >= 0 ? <span className="text-mute">· {game.state.empires[owner].name}</span> : null}</div>
-      <div className="mt-0.5 font-bold text-mute">{game.spawning ? (land && owner < 0 ? 'Click to start here' : '') : owner === PLAYER_ID ? 'Your territory' : owner >= 0 ? (game.contested(x, y, owner) ? 'Contested' : 'Click for info · double-click to attack') : land ? 'Double-click to expand' : ''}</div>
+    <div className="pointer-events-none fixed z-20 rounded-md border border-white/10 bg-[#15161d]/95 px-2.5 py-1.5 text-xs shadow-xl" style={{ left: Math.min(tip.cx + 14, window.innerWidth - 220), top: Math.min(tip.cy + 14, window.innerHeight - 60) }}>
+      <div className="flex items-center gap-2 font-black">{land && <Dot c={color} />}{label}{b && e ? <span className="text-mute">· {e.name}</span> : null}</div>
+      {e && owner !== PLAYER_ID && !game.spawning && <div className="mt-0.5 font-bold tabular-nums text-white/70">{fmt(e.troops)} troops · {pct(e.pixels / game.world.landCount)}</div>}
+      {hint && <div className="mt-0.5 font-bold text-mute">{hint}</div>}
     </div>
   )
 }

@@ -26,7 +26,7 @@ export function serialize(s: GameState): SavedGame {
     state: {
       ...rest,
       empires: empires.map(({ edge: _edge, ...e }) => (void _edge, e)),
-      attacks: attacks.map(({ heap: _h, queued: _q, beach: _b, reseedAt: _r, ...a }) => (void _h, void _q, void _b, void _r, a)),
+      attacks: attacks.map(({ heap: _h, queued: _q, reseedAt: _r, ...a }) => (void _h, void _q, void _r, a)),
     },
   }
 }

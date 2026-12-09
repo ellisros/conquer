@@ -20,15 +20,20 @@ npm run maps       # regenerate src/data/worlds/*.json from Natural Earth
 
 - **Start:** after setup the match opens in a spawn phase: click any free land to place your starting disc (click again to move it), then press Start. Up to 200 AI countries begin as small pixel discs spread over every continent.
 - **Map:** wheel/pinch to zoom down to single pixels, drag to pan. Click a tile for owner info, click a building for its panel. AI countries are fictional and generated each match; yours is called **You**. Most land starts unclaimed.
-- **Attack:** pick unclaimed land or an enemy tile, set the *Send %* slider and press **Attack** (or double-click). Troops capture pixels one by one outward from your border in a clean wave, recolouring them as they go; each front is marked by a shaded area. Speed scales with troops but with diminishing returns: roughly 100 troops is slow, 1,000 is noticeably faster, 10,000 is very fast but never instant. Capturing costs troops, enemy land costs more, and you can only advance through land that touches your territory. Several fronts can run at once; retreat from the Fronts panel.
-- **Economy:** population grows toward a cap set by your land and cities, and produces troops and gold.
+- **Attack:** double-click unclaimed land or a rival (or select it and press **Attack**). The *Send* slider sets how much of your army goes. Troops capture pixels outward from your border in a clean wave; captured land glows briefly in your colour. Enemy land costs far more than empty land, and both sides lose soldiers (casualties come out of population). Each front shows as a pill above the dock: click it to fly there, `×` to retreat the survivors. Rivals leave you alone for a short peace window at the start (150/90/60/30 s by difficulty).
+- **Boats:** land you can't walk to is invaded by sea. A troop boat sails from your nearest coast, lands, and opens a front. You get 2 boats plus 1 per Port.
+- **Army and economy:** population is your strength. The *Army* slider sets how much of it serves: troops train toward that target, everyone else works and pays gold. A war footing trains faster but earns less. Gold buys buildings and, in a pinch, mercenaries (expensive, capped by population).
+- **Encirclement:** a landlocked pocket surrounded by one country surrenders to it all at once. Small enclaves of a rival collapse the same way.
+- **Progress:** three objectives at a time pay gold. Your share of the world sets your rank (Settlement, Province, Kingdom, Empire, Great Power, Superpower), each paying a bonus. Destroying a country hands you its treasury. Career achievements are kept on the main menu.
+- **AI personalities:** warlords, builders, traders, turtles and opportunists. Select a country to see its temperament and whether your strike force outnumbers it.
 - **Buildings** (bottom bar or `C` `F` `P` `D`, then click your land; `Esc` cancels):
   - **City:** raises max population.
   - **Factory:** gold income (with upkeep) and builds animated **railroads** to nearby cities, ports and factories. Intact rail links speed up troop recovery and conquest. Cutting a line (enemy takes the land under it) breaks the link.
   - **Port:** coast only. Sends trade ships to other ports, paying gold on arrival (more for foreign ports and long routes; the partner earns a share). More ports mean more simultaneous routes. Ports also let your troops land on other landmasses.
   - **Defence post:** guards a radius (shown when selected). Attackers pay more per pixel inside it, and the post fires projectiles at nearby invaders, recapturing a few pixels at limited intervals. Neighbouring posts support each other.
 - **Win:** 40% of all land, or be the last country standing.
-- **Keys:** `Space` pause, `1`-`4` speed, `Tab` stats, `Esc` cancel/menu, `+`/`-` zoom, `Delete` demolish selected building.
+- **Keys:** `Space` pause, `1`-`4` speed, `Tab` stats, `Esc` cancel/menu, `+`/`-` zoom, `H` find my country, `Delete` demolish selected building.
+- **Sound:** synthesised effects and a quiet generative score (Web Audio, no files). Volumes and mute are in the gear menu and persist.
 
 ## Worlds
 
@@ -39,9 +44,10 @@ Earth (2064×1090, real coastlines in Miller projection), Europe, North America,
 ```
 scripts/build-worlds.ts   Natural Earth -> src/data/worlds/*.json (RLE land masks)
 src/world/                world loading, landmass labelling, ocean navigation grid, random world generator
-src/sim/                  pure simulation: territory + edge lists, pixel attacks, buildings, rails, trade, AI, saves, balance, tests
-src/render/               canvas renderer: dirty-tile ImageData for pixels, vector overlays for buildings/rails/ships/VFX
-src/game/                 match controller (fixed-step loop, selection, actions) and saves
+src/sim/                  pure simulation: territory + edge lists, pixel attacks, boats, encirclement, economy, goals/ranks, buildings, rails, trade, AI, saves, balance, tests
+src/render/               canvas renderer: tinted territory over terrain with solid borders, inscribed-radius labels, overlays for buildings/rails/boats/fronts/VFX
+src/game/                 match controller (fixed-step loop, selection, actions, banners), saves, achievements
+src/audio/                Web Audio synth: effects and ambient music
 src/ui/                   React screens and HUD (Tailwind)
 ```
 
