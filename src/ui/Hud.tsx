@@ -1,15 +1,16 @@
-import { Anchor, BarChart3, Handshake, Map as MapIcon, Building2, Check, ChevronDown, ChevronUp, Coins, Crown, Factory, Locate, Menu, Minus, Pause, Play, Plus, Sailboat, Settings, Shield, Shuffle, Swords, Target, Trash2, UserPlus, Users, X } from 'lucide-react'
+import { Bomb, Crosshair, Radar, Radiation, Rocket, Tent, Anchor, BarChart3, Handshake, Map as MapIcon, Building2, Check, ChevronDown, ChevronUp, Coins, Crown, Factory, Locate, Menu, Minus, Pause, Play, Plus, Sailboat, Settings, Shield, Shuffle, Swords, Target, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { SPEEDS, type Game } from '../game/game'
-import { B, BUILDINGS, RANKS } from '../sim/balance'
+import { B, BUILDINGS, RANKS, WEAPON_INFO } from '../sim/balance'
 import { costFor } from '../sim/buildings'
 import { goalValue } from '../sim/goals'
 import { PLAYER_ID } from '../sim/state'
-import { BUILDING_TYPES, type BuildingType, type Empire, type Goal } from '../sim/types'
+import { BUILDING_TYPES, WEAPONS, type BuildingType, type Empire, type Goal, type Weapon } from '../sim/types'
 import { clock, fmt } from './format'
 
 const pct = (n: number) => (n * 100).toFixed(n < 0.1 ? 2 : 1) + '%'
-const ICON: Record<BuildingType, typeof Building2> = { city: Building2, factory: Factory, port: Anchor, post: Shield }
+const ICON: Record<BuildingType, typeof Building2> = { city: Building2, factory: Factory, port: Anchor, post: Shield, barracks: Tent, sam: Radar, silo: Rocket }
+const WICON: Record<Weapon, typeof Building2> = { strike: Crosshair, atom: Radiation, hydrogen: Bomb }
 const Dot = ({ c }: { c: string }) => <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] ring-1 ring-black/40" style={{ background: c }} />
 
 /** Rank insignia: chevrons, one per rank above Settlement. */
@@ -218,7 +219,8 @@ function EmpireCard({ e, game }: { e: Empire; game: Game }) {
       <Row k="Population" v={fmt(e.pop)} />
       {you && <Row k="Gold" v={fmt(e.gold)} />}
       {e.kills > 0 && <Row k="Countries destroyed" v={e.kills} />}
-      <Row k="Buildings" v={`${e.counts.city}C · ${e.counts.factory}F · ${e.counts.port}P · ${e.counts.post}D`} />
+      <Row k="Buildings" v={`${e.counts.city}C · ${e.counts.factory}F · ${e.counts.port}P · ${e.counts.post}D · ${e.counts.barracks}B`} />
+      {(e.counts.sam > 0 || e.counts.silo > 0) && <Row k="Strategic" v={`${e.counts.silo} silo${e.counts.silo === 1 ? '' : 's'} · ${e.counts.sam} air defence`} />}
       {!you && <Diplomacy e={e} game={game} />}
       {!you && odds > 0 && !game.atPeace(e.id) && <div className={`text-[0.68rem] font-bold ${odds >= 1.5 ? 'text-teal' : odds >= 0.7 ? 'text-gold' : 'text-blood'}`}>{odds >= 1.5 ? 'Your strike force outnumbers them' : odds >= 0.7 ? 'Even fight: expect heavy losses' : 'They badly outnumber your strike force'}</div>}
     </div>
@@ -294,6 +296,8 @@ export function InfoPanel({ game }: { game: Game }) {
         <div className="text-xs text-mute">{own ? 'Yours' : state.empires[b.owner].name}</div>
         <p className="text-xs leading-snug text-white/80">{info.blurb}</p>
         {b.type === 'post' && <Row k="Range" v={`${B.POST_RADIUS}px (shown on map)`} />}
+        {b.type === 'sam' && <Row k="Cover" v={`${B.SAM_RADIUS}px · ${b.nextShot > state.time ? `reloading ${Math.ceil(b.nextShot - state.time)} s` : 'ready'}`} />}
+        {b.type === 'silo' && <Row k="Silo" v={b.nextShot > state.time ? `reloading ${Math.ceil(b.nextShot - state.time)} s` : 'ready to launch'} />}
         {b.type === 'factory' && <Row k="Rail links" v={links} />}
         {b.type === 'port' && <Row k="Trade ships at sea" v={state.ships.filter((s) => s.from === b.id).length} />}
         {b.type === 'city' && <Row k="Max population" v={`+${fmt(B.CITY_POP)}`} />}
@@ -389,12 +393,47 @@ export function ArmyDock({ game }: { game: Game }) {
   )
 }
 
+/** Silo launches. Each button arms a weapon; the next map click fires it. */
+export function WeaponBar({ game }: { game: Game }) {
+  const p = game.player
+  const wait = game.siloWait
+  return (
+    <div className="flex items-stretch gap-1">
+      {WEAPONS.map((wp) => {
+        const info = WEAPON_INFO[wp]
+        const Icon = WICON[wp]
+        const on = game.aiming?.weapon === wp
+        const broke = p.gold < info.cost
+        const off = !p.counts.silo
+        return (
+          <div key={wp} className="group relative">
+            <button className={`dock-btn ${off ? 'opacity-40' : ''}`} data-on={on} aria-label={`Launch ${info.name} (${info.key})`} onClick={() => game.startAiming(wp)}>
+              <Icon size={17} className={wp === 'strike' ? '' : 'text-[#c8ff4a]'} />
+              <span className={`text-[0.66rem] font-black tabular-nums ${broke ? 'text-blood' : 'text-gold'}`}>{fmt(info.cost)}</span>
+              <span className="absolute right-1 top-0.5 text-[0.5rem] font-black text-mute">{info.key}</span>
+              {!off && wait > 0 && <span className="absolute inset-x-1 bottom-0.5 h-0.5 rounded bg-white/15"><span className="block h-full rounded bg-white/60" style={{ width: `${100 - (wait / B.SILO_RELOAD) * 100}%` }} /></span>}
+            </button>
+            <div className="tip bottom-full left-1/2 mb-2 w-64 -translate-x-1/2 group-hover:block">
+              <div className="text-sm font-black">{info.name} <span className="text-gold">· {fmt(info.cost)} gold</span></div>
+              <p className="mt-1 text-xs leading-snug text-mute">{info.blurb}</p>
+              <p className="mt-1 text-[0.65rem] font-bold text-mute">Blast radius {info.radius}px · air defence stops it {Math.round(info.hit * 100)}% of the time</p>
+              <p className="mt-1 text-[0.65rem] font-bold text-gold">{off ? 'Needs a missile silo (S)' : wait > 0 ? `Silos ready in ${Math.ceil(wait)} s` : 'Ready to launch'}</p>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function Dock({ game }: { game: Game }) {
   return (
     <div className="panel pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-3 py-2">
       <ArmyDock game={game} />
       <div className="h-9 w-px bg-white/10" />
       <BuildBar game={game} />
+      <div className="h-9 w-px bg-white/10" />
+      <WeaponBar game={game} />
     </div>
   )
 }

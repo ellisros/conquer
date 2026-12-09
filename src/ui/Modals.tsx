@@ -34,6 +34,7 @@ export function HowTo({ onClose }: { onClose: () => void }) {
         <p><b className="text-gold">Boats.</b> Land you can't walk to is invaded by sea: click it and a troop boat sails from your nearest coast. You have 2 boats, plus 1 per Port.</p>
         <p><b className="text-gold">Army and economy.</b> Your population is your strength: troops are drawn from it, everyone else works and pays gold. The Army slider sets how much of it serves. A big army trains faster and hits harder but earns less. Hire mercenaries when you need troops right now.</p>
         <p><b className="text-gold">Diplomacy.</b> Inspect a rival and press Propose peace: a treaty stops all attacks both ways for {B.PACT_TIME} s. Countries at war elsewhere, or facing a bigger army, say yes more often; warlords rarely do. Rivals losing to you may beg for peace. You can break a treaty, but they won't forget it, and a strong warlord may break one with you.</p>
+        <p><b className="text-gold">Missiles.</b> Build a Missile silo, then pick a weapon from the right of the dock (Q/E/R) and click a target anywhere. Strikes kill troops and buildings; atom and hydrogen bombs burn the land back to empty, radioactive ground. The target sees it coming: Air defence sites shoot down missiles aimed into their cover (blue rings while you aim), big warheads are harder to stop.</p>
         <p><b className="text-gold">Encirclement.</b> Surround a pocket of land with no coast and it surrenders to you all at once. Watch your own enclaves.</p>
         <p><b className="text-gold">Progress.</b> Objectives pay gold; growing your share of the world raises your rank ({RANKS.slice(1).map((r) => r.name).join(', ')}), each with a reward. Destroying a country hands you its treasury.</p>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -44,7 +45,7 @@ export function HowTo({ onClose }: { onClose: () => void }) {
             </div>
           ))}
         </div>
-        <p className="text-xs text-mute">Keys: C/F/P/D place buildings · Esc cancel / menu · Space pause · 1–4 speed · Tab stats · +/− zoom · H find my country · M minimap.</p>
+        <p className="text-xs text-mute">Keys: {BUILDING_TYPES.map((t) => BUILDINGS[t].key).join('/')} place buildings · Q/E/R arm a missile · Esc cancel / menu · Space pause · 1–4 speed · Tab stats · +/− zoom · H find my country · M minimap.</p>
       </div>
     </Modal>
   )
@@ -68,7 +69,7 @@ export function StatsModal({ game, onClose }: { game: Game; onClose: () => void 
   return (
     <Modal title="WORLD STATS" onClose={onClose} wide>
       <table className="w-full text-left text-xs font-bold">
-        <thead className="label muted"><tr><th className="py-1">Country</th><th>Land</th><th>Pop</th><th>Troops</th><th>Gold</th><th title="Cities / Factories / Ports / Posts">C/F/P/D</th></tr></thead>
+        <thead className="label muted"><tr><th className="py-1">Country</th><th>Land</th><th>Pop</th><th>Troops</th><th>Gold</th><th title="Cities / Factories / Ports / Posts / Silos">C/F/P/D/S</th></tr></thead>
         <tbody>
           {rows.map((e) => (
             <tr key={e.id} className={`border-t border-white/5 ${e.alive ? '' : 'opacity-40 line-through'} ${e.id === PLAYER_ID ? 'text-gold' : ''}`}>
@@ -77,7 +78,7 @@ export function StatsModal({ game, onClose }: { game: Game; onClose: () => void 
               <td className="tabular-nums">{fmt(e.pop)}</td>
               <td className="tabular-nums">{fmt(e.troops)}</td>
               <td className="tabular-nums">{e.id === PLAYER_ID ? fmt(e.gold) : '—'}</td>
-              <td className="tabular-nums">{e.counts.city}/{e.counts.factory}/{e.counts.port}/{e.counts.post}</td>
+              <td className="tabular-nums">{e.counts.city}/{e.counts.factory}/{e.counts.port}/{e.counts.post}/{e.counts.silo}</td>
             </tr>
           ))}
         </tbody>

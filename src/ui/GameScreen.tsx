@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { Game } from '../game/game'
 import { sound } from '../audio/sound'
 import { PixelView } from '../render/pixelView'
-import { BUILDINGS } from '../sim/balance'
-import { BUILDING_TYPES } from '../sim/types'
+import { BUILDINGS, WEAPON_INFO } from '../sim/balance'
+import { BUILDING_TYPES, WEAPONS } from '../sim/types'
 import { BannerView, OfferCard, Controls, Dock, Feed, Fronts, InfoPanel, Leaderboard, Objectives, SpawnPanel, ToastView, Tooltip, TopBar } from './Hud'
 import { Minimap } from './Minimap'
 import { EndModal, PauseMenu, SettingsModal, StatsModal } from './Modals'
@@ -45,7 +45,8 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
       onHover: (x, y, cx, cy) => {
         game.hover = x >= 0 ? { x, y } : null
         if (game.placing) game.aim(x, y)
-        setTip(x >= 0 && !game.placing ? { x, y, cx, cy } : null)
+        if (game.aiming) { game.aiming.x = x; game.aiming.y = y }
+        setTip(x >= 0 && !game.placing && !game.aiming ? { x, y, cx, cy } : null)
       },
       onClick: (x, y, _cx, _cy, button) => {
         if (game.spawning) { if (button === 0 && x >= 0) game.spawnAt(x, y); return }
@@ -53,6 +54,11 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
         if (game.placing) {
           if (button !== 0 && x < 0) return
           if (x >= 0) game.tryPlace(x, y)
+          return
+        }
+        if (game.aiming) {
+          if (button !== 0) game.cancelAiming()
+          else if (x >= 0) game.fire(x, y)
           return
         }
         // Left-click on someone else's land attacks it (repeat clicks reinforce); anything else, or
@@ -78,13 +84,16 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
       if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement && e.target.type === 'text') return
       const k = e.key.toLowerCase()
       const bt = BUILDING_TYPES.find((t) => BUILDINGS[t].key.toLowerCase() === k)
+      const wp = WEAPONS.find((t) => WEAPON_INFO[t].key.toLowerCase() === k)
       if (game.spawning) { if (e.key === 'Enter') game.begin(); return }
       if (bt && !e.ctrlKey && !e.metaKey) { game.startPlacing(bt); return }
+      if (wp && !e.ctrlKey && !e.metaKey) { game.startAiming(wp); return }
       if (e.code === 'Space') { e.preventDefault(); game.setPaused(!game.paused) }
       else if (e.key >= '1' && e.key <= '4') game.setSpeed([1, 2, 4, 8][+e.key - 1])
       else if (e.key === 'Tab') { e.preventDefault(); setStatsOpen((s) => !s) }
       else if (e.key === 'Escape') {
         if (game.placing) game.cancelPlacing()
+        else if (game.aiming) game.cancelAiming()
         else if (game.selPixel) game.clearSelection()
         else openMenu(!menuOpen.current)
       } else if (e.key === 'Delete' && game.selectedBuilding >= 0) game.demolish(game.selectedBuilding)
@@ -106,7 +115,7 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
 
   const eliminated = !game.player.alive && !game.state.over && !watching
   return (
-    <div className="relative h-full w-full" style={{ cursor: game.placing ? 'crosshair' : undefined }}>
+    <div className="relative h-full w-full" style={{ cursor: game.placing || game.aiming ? 'crosshair' : undefined }}>
       <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
       <div className="pointer-events-none absolute inset-0 flex flex-col gap-2 p-2.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -132,12 +141,13 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
         <div className="flex flex-col items-center gap-1.5">
           <ToastView game={game} />
           {game.placing && <div className="panel px-3 py-1 text-xs font-bold text-gold">Click your land to place a {BUILDINGS[game.placing.type].name} · Esc to cancel</div>}
+          {game.aiming && <div className="panel px-3 py-1 text-xs font-bold text-[#ff8a6a]">Click a target for your {WEAPON_INFO[game.aiming.weapon].name} · blue rings are enemy air defence · Esc to cancel</div>}
           {!game.spawning && <OfferCard game={game} />}
           {!game.spawning && <Fronts game={game} onFly={fly} />}
           {!game.spawning && game.player.alive && <Dock game={game} />}
         </div>
       </div>
-      {mini && <div className="pointer-events-none absolute bottom-2.5 left-2.5 hidden xl:block"><Minimap world={game.world} view={getView} /></div>}
+      {mini && <div className="pointer-events-none absolute bottom-2.5 left-2.5 hidden min-[1560px]:block"><Minimap world={game.world} view={getView} /></div>}
       <Tooltip game={game} tip={game.paused ? null : tip} />
       {menu && <PauseMenu game={game} onResume={() => openMenu(false)} onQuit={onQuit} />}
       {statsOpen && !menu && <StatsModal game={game} onClose={() => setStatsOpen(false)} />}

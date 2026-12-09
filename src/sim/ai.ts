@@ -1,10 +1,11 @@
 import type { World } from '../world/types'
 import { startAttack } from './attacks'
-import { AI, B, PERSONA, type AiProfile } from './balance'
+import { AI, B, PERSONA, WEAPON_INFO, type AiProfile } from './balance'
 import { boatLimit, launchBoat, ownMasses } from './boats'
 import { hire, hireOffer } from './army'
 import { canPlace, costFor, placeBuilding } from './buildings'
 import { atPeace, breakPact, offerPeace } from './diplomacy'
+import { launchMissile, readySilo } from './missiles'
 import { draw } from './rng'
 import { N8, inBounds } from './territory'
 import type { Attack, BuildingType, Empire, GameState } from './types'
@@ -69,6 +70,11 @@ function spend(s: GameState, w: World, e: Empire, p: AiProfile, landContact: boo
       ['factory', e.counts.factory <= e.counts.city / 2 ? 1.8 : 0.5],
       ['port', !landContact && e.counts.port === 0 ? 6 : e.counts.port < 1 + e.pixels / 15000 ? 1.2 : 0.2],
       ['post', threat && threat.troops > e.troops * 0.3 ? 4 : 0],
+      ['barracks', e.counts.barracks < 1 + e.counts.city / 3 ? 1.1 : 0.2],
+      // Air defence once missiles exist in the world; urgently after being hit.
+      ['sam', !armsRace(s, e.id) || e.pixels < 4000 || e.counts.sam >= 1 + e.pixels / 30000 ? 0 : s.time - e.hitAt < 30 && s.missiles.length ? 4 : e.counts.sam ? 0.5 : 1.2],
+      // Silos are for powers: big countries, past the opening.
+      ['silo', s.time > 240 && e.pixels > 12000 && e.counts.silo < 1 + Math.floor(e.pixels / 60000) ? p.nukes : 0],
     ]
     for (const wt of want) wt[1] *= taste[wt[0]]
     want.sort((a, b) => b[1] * (1 + draw(s) * p.blunder * 2) - a[1] * (1 + draw(s) * p.blunder * 2))
@@ -80,6 +86,43 @@ function spend(s: GameState, w: World, e: Empire, p: AiProfile, landContact: boo
     }
     if (!bought) break
   }
+}
+
+/** Does any other living empire own a silo? */
+const armsRace = (s: GameState, id: number) => s.buildings.some((b) => b.type === 'silo' && b.owner !== id)
+
+/** A pixel of empire t's land near (x, y), searched outward in rings. */
+function landOf(s: GameState, w: World, t: number, x: number, y: number, R = 14): [number, number] | null {
+  for (let r = 0; r <= R; r += 2) for (let k = 0; k < Math.max(1, r * 4); k++) {
+    const a = (k / Math.max(1, r * 4)) * Math.PI * 2
+    const px = Math.round(x + Math.cos(a) * r), py = Math.round(y + Math.sin(a) * r)
+    if (inBounds(w, px, py) && s.owner[py * w.w + px] === t + 1) return [px, py]
+  }
+  return null
+}
+
+/**
+ * Silo doctrine: blunt the biggest army attacking us with a strike on its front, otherwise bomb
+ * a rival's city or silo. The player is spared during the opening peace.
+ */
+function missiles(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<number, Contact>, threat: Attack | null) {
+  if (!e.counts.silo || p.nukes <= 0 || draw(s) > 0.06 * p.nukes || !readySilo(s, e.id, 0, 0)) return
+  const spared = (t: number) => t < 0 || atPeace(s, e.id, t) || (s.empires[t].isPlayer && s.time < p.peace * 1.5)
+  const pick = () => (e.gold > WEAPON_INFO.hydrogen.cost * 1.6 ? 'hydrogen' : e.gold > WEAPON_INFO.atom.cost * 1.5 ? 'atom' : 'strike') as 'strike' | 'atom' | 'hydrogen'
+  if (threat && !spared(threat.attacker) && threat.troops > e.troops * 0.4 && e.gold > WEAPON_INFO.strike.cost * 1.3) {
+    const at = landOf(s, w, threat.attacker, threat.lx, threat.ly)
+    if (at && launchMissile(s, w, e.id, e.gold > WEAPON_INFO.atom.cost * 2 ? 'atom' : 'strike', at[0], at[1]).ok) return
+  }
+  const weapon = pick()
+  if (weapon === 'strike' || draw(s) > e.gold / (WEAPON_INFO[weapon].cost * 4)) return
+  // Rivals we touch, plus the runaway leader.
+  const rivals = new Set([...found.keys()].filter((t) => !spared(t)))
+  const lead = leaderOf(s)
+  if (lead.id !== e.id && !spared(lead.id) && lead.pixels > e.pixels) rivals.add(lead.id)
+  const marks = s.buildings.filter((b) => rivals.has(b.owner) && (b.type === 'city' || b.type === 'silo' || b.type === 'factory'))
+  if (!marks.length) return
+  const b = marks[Math.floor(draw(s) * marks.length)]
+  launchMissile(s, w, e.id, weapon, b.x, b.y)
 }
 
 function leaderOf(s: GameState): Empire {
@@ -204,5 +247,6 @@ export function aiThink(s: GameState, w: World, id: number) {
   const offer = hireOffer(e)
   if (offer.troops > 0 && e.gold > offer.cost * (threat ? 1.2 : 4)) hire(s, id)
   diplomacy(s, e, p, found, threat)
+  missiles(s, w, e, p, found, threat)
   attack(s, w, e, p, found, threat)
 }

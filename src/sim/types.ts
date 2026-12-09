@@ -1,8 +1,15 @@
 import type { MinHeap } from './path'
 
 export type Difficulty = 'easy' | 'normal' | 'hard' | 'expert'
-export type BuildingType = 'city' | 'factory' | 'port' | 'post'
-export const BUILDING_TYPES: BuildingType[] = ['city', 'factory', 'port', 'post']
+export type BuildingType = 'city' | 'factory' | 'port' | 'post' | 'barracks' | 'sam' | 'silo'
+export const BUILDING_TYPES: BuildingType[] = ['city', 'factory', 'port', 'post', 'barracks', 'sam', 'silo']
+
+/** Infrastructure that joins the rail network (military sites stay off it). */
+export const RAILED = new Set<BuildingType>(['city', 'factory', 'port'])
+
+/** Silo-launched weapons, smallest first. */
+export type Weapon = 'strike' | 'atom' | 'hydrogen'
+export const WEAPONS: Weapon[] = ['strike', 'atom', 'hydrogen']
 
 export interface MatchConfig {
   worldId: string
@@ -50,6 +57,9 @@ export interface Empire {
   /** last country that broke a treaty with this one (-1 none) */
   betrayedBy: number
   counts: Record<BuildingType, number>
+  /** missiles fired / shot down by this empire's air defence */
+  launched: number
+  intercepts: number
   persona: Persona
   /** countries this empire finished off */
   kills: number
@@ -76,6 +86,21 @@ export interface Building {
   threatY: number
   /** port state */
   nextShip: number
+}
+
+/** A missile in flight from a silo to its target. Position follows from time. */
+export interface Missile {
+  id: number
+  owner: number
+  weapon: Weapon
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+  t0: number
+  dur: number
+  /** air defence has had its chance at it */
+  checked: boolean
 }
 
 export interface Rail {
@@ -158,7 +183,7 @@ export interface Attack {
   reseedAt?: number
 }
 
-export type GameEventKind = 'attack' | 'attackEnd' | 'eliminated' | 'victory' | 'trade' | 'built' | 'annex' | 'boat' | 'landed' | 'goal' | 'rank' | 'loot' | 'pact' | 'pactEnd' | 'offer' | 'betrayal'
+export type GameEventKind = 'attack' | 'attackEnd' | 'eliminated' | 'victory' | 'trade' | 'built' | 'annex' | 'boat' | 'landed' | 'goal' | 'rank' | 'loot' | 'pact' | 'pactEnd' | 'offer' | 'betrayal' | 'launch' | 'intercept' | 'blast'
 
 /** A peace treaty between two countries, symmetric. */
 export interface Pact { a: number; b: number; until: number }
@@ -186,6 +211,10 @@ export type Fx =
   | { k: 'annex'; x: number; y: number; n: number; c: number }
   /** an empire's last land fell */
   | { k: 'fall'; x: number; y: number; c: number }
+  /** a warhead went off: r = blast radius, c = launcher, w = weapon index */
+  | { k: 'blast'; x: number; y: number; r: number; c: number; w: number }
+  /** air defence shot a missile down at (x, y) */
+  | { k: 'intercept'; x: number; y: number }
 
 export interface GameState {
   worldId: string
@@ -208,6 +237,9 @@ export interface GameState {
   ships: Ship[]
   boats: Boat[]
   pacts: Pact[]
+  missiles: Missile[]
+  /** fallout zones left by bombs: unclaimed holes here don't collapse into the surrounding country */
+  craters: { x: number; y: number; r: number; until: number }[]
   offers: PeaceOffer[]
   /** last peace request per (from, to), for the retry cooldown */
   asks: { from: number; to: number; t: number }[]

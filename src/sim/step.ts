@@ -7,6 +7,7 @@ import { pushEvent, pushFx } from './events'
 import { stepBoats } from './boats'
 import { stepDiplomacy } from './diplomacy'
 import { stepGoals } from './goals'
+import { stepMissiles } from './missiles'
 import { collapsePockets } from './pockets'
 import { stepRails } from './rails'
 import { draw } from './rng'
@@ -24,7 +25,8 @@ function economy(s: GameState, dt: number) {
     // Troops are drawn from the population at a steady rate until armyShare of it is under arms.
     e.troopCap = e.pop * e.armyShare
     const armed = e.troops + e.away
-    if (armed < e.troopCap) e.troops += Math.min(e.troopCap - armed, e.pop * B.TRAIN_RATE * e.armyMul * (1 + e.railBoost) * dt)
+    const drill = 1 + e.railBoost + Math.min(B.BARRACKS_MAX, e.counts.barracks * B.BARRACKS_TRAIN)
+    if (armed < e.troopCap) e.troops += Math.min(e.troopCap - armed, e.pop * B.TRAIN_RATE * e.armyMul * drill * dt)
     else if (e.troops > 0) e.troops -= Math.min(e.troops, (armed - e.troopCap) * 0.05 * dt) // demobilise
     const workers = Math.max(0, e.pop - e.troops - e.away)
     e.income = (workers * B.POP_INCOME + e.counts.factory * (B.FACTORY_INCOME - B.FACTORY_UPKEEP)) * e.incomeMul
@@ -89,6 +91,7 @@ export function step(s: GameState, w: World, dt = B.STEP) {
   economy(s, dt)
   stepAttacks(s, w, dt)
   stepPosts(s, w)
+  stepMissiles(s, w)
   if (tick % 5 === 0) settleBuildings(s, w)
   stepRails(s, w, tick % 20 === 0)
   stepTrade(s, w, dt)

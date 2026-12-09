@@ -1,4 +1,4 @@
-import type { BuildingType, Difficulty, Persona } from './types'
+import type { BuildingType, Difficulty, Persona, Weapon } from './types'
 
 /** All tunable numbers live here. Times are game-seconds, distances are world pixels. */
 export const B = {
@@ -73,6 +73,18 @@ export const B = {
   POST_SHOT_COST: 1.5,
   POST_DEFENCE: 0.6,
   POST_DEFENCE_MAX: 2,
+  /** barracks: training speed per barracks, capped */
+  BARRACKS_TRAIN: 0.15,
+  BARRACKS_MAX: 0.6,
+  /** air defence: protected radius and reload after each shot */
+  SAM_RADIUS: 90,
+  SAM_RELOAD: 9,
+  /** silos: reload after a launch; missiles fly this many px/s (never under MISSILE_MIN_FLIGHT s) */
+  SILO_RELOAD: 18,
+  MISSILE_SPEED: 95,
+  MISSILE_MIN_FLIGHT: 3,
+  /** seconds a bomb crater stays radioactive */
+  FALLOUT: 75,
   DEMOLISH_REFUND: 0.5,
 }
 
@@ -88,11 +100,11 @@ export const RANKS = [
 
 /** AI temperaments: how much of the population they arm, how eager they are to fight, what they build. */
 export const PERSONA: Record<Persona, { label: string; blurb: string; army: number; aggro: number; build: Record<BuildingType, number> }> = {
-  warlord: { label: 'Warlord', blurb: 'Big army, picks fights', army: 0.5, aggro: 1.5, build: { city: 1, factory: 0.6, port: 0.6, post: 0.8 } },
-  builder: { label: 'Builder', blurb: 'Grows cities and industry', army: 0.28, aggro: 0.7, build: { city: 1.6, factory: 1.8, port: 0.8, post: 0.8 } },
-  trader: { label: 'Trader', blurb: 'Lives off its ports', army: 0.3, aggro: 0.8, build: { city: 1, factory: 1, port: 2.5, post: 0.6 } },
-  turtle: { label: 'Turtle', blurb: 'Fortifies and waits', army: 0.42, aggro: 0.5, build: { city: 1.1, factory: 1, port: 0.5, post: 2.4 } },
-  opportunist: { label: 'Opportunist', blurb: 'Preys on the weak', army: 0.36, aggro: 1.1, build: { city: 1, factory: 1, port: 1, post: 1 } },
+  warlord: { label: 'Warlord', blurb: 'Big army, picks fights', army: 0.5, aggro: 1.5, build: { city: 1, factory: 0.6, port: 0.6, post: 0.8, barracks: 2, sam: 0.7, silo: 1.6 } },
+  builder: { label: 'Builder', blurb: 'Grows cities and industry', army: 0.28, aggro: 0.7, build: { city: 1.6, factory: 1.8, port: 0.8, post: 0.8, barracks: 0.6, sam: 1.2, silo: 0.7 } },
+  trader: { label: 'Trader', blurb: 'Lives off its ports', army: 0.3, aggro: 0.8, build: { city: 1, factory: 1, port: 2.5, post: 0.6, barracks: 0.6, sam: 1, silo: 0.6 } },
+  turtle: { label: 'Turtle', blurb: 'Fortifies and waits', army: 0.42, aggro: 0.5, build: { city: 1.1, factory: 1, port: 0.5, post: 2.4, barracks: 0.8, sam: 2, silo: 0.5 } },
+  opportunist: { label: 'Opportunist', blurb: 'Preys on the weak', army: 0.36, aggro: 1.1, build: { city: 1, factory: 1, port: 1, post: 1, barracks: 1.2, sam: 0.8, silo: 1.2 } },
 }
 
 export interface BuildingInfo {
@@ -108,6 +120,17 @@ export const BUILDINGS: Record<BuildingType, BuildingInfo> = {
   factory: { name: 'Factory', base: 400, growth: 1.35, key: 'F', blurb: `+${B.FACTORY_INCOME} gold/s (−${B.FACTORY_UPKEEP} upkeep). Builds railroads to nearby cities, ports and factories; each rail link speeds troop recovery and conquest by ${B.RAIL_PER_LINK * 100}% (max ${B.RAIL_MAX * 100}%).` },
   port: { name: 'Port', base: 300, growth: 1.3, key: 'P', blurb: 'Coast only. Sends trade ships to other ports for gold (more for foreign ports and long routes) and adds a troop boat to your fleet.' },
   post: { name: 'Defence post', base: 200, growth: 1.25, key: 'D', blurb: `Guards a ${B.POST_RADIUS}px radius: attackers pay more per pixel there, and it fires back at invaders. Posts support each other.` },
+  barracks: { name: 'Barracks', base: 350, growth: 1.35, key: 'B', blurb: `Trains troops ${B.BARRACKS_TRAIN * 100}% faster (up to +${B.BARRACKS_MAX * 100}% with several).` },
+  sam: { name: 'Air defence', base: 900, growth: 1.4, key: 'A', blurb: `Shoots at enemy missiles aimed within ${B.SAM_RADIUS}px, then reloads for ${B.SAM_RELOAD}s. Big warheads are harder to hit; several sites cover each other.` },
+  silo: { name: 'Missile silo', base: 1400, growth: 1.5, key: 'S', blurb: `Launches missile strikes and nuclear bombs anywhere on the map. Reloads ${B.SILO_RELOAD}s after each launch; more silos, more launches.` },
+}
+
+export interface WeaponInfo { name: string; cost: number; radius: number; key: string; /** chance one air-defence shot downs it */ hit: number; blurb: string }
+
+export const WEAPON_INFO: Record<Weapon, WeaponInfo> = {
+  strike: { name: 'Missile strike', cost: 300, radius: 6, key: 'Q', hit: 0.75, blurb: 'Precision hit: destroys buildings and kills troops in a small area, and mauls any army fighting there. Leaves the land standing.' },
+  atom: { name: 'Atom bomb', cost: 1200, radius: 16, key: 'E', hit: 0.55, blurb: 'Wipes out land, buildings, people and nearby armies. Ground zero becomes unclaimed land.' },
+  hydrogen: { name: 'Hydrogen bomb', cost: 5000, radius: 38, key: 'R', hit: 0.35, blurb: 'A city-killer: devastates a huge area. Hard for air defence to stop.' },
 }
 
 export const buildingCost = (type: BuildingType, owned: number) => Math.round(BUILDINGS[type].base * BUILDINGS[type].growth ** owned)
@@ -139,11 +162,13 @@ export interface AiProfile {
   playerDefence: number
   /** most AIs that may be attacking the player at the same time */
   pile: number
+  /** appetite for silos and missiles (0 = never) */
+  nukes: number
 }
 
 export const AI: Record<Difficulty, AiProfile> = {
-  easy: { interval: 4, maxAttacks: 1, reserve: 0.4, incomeMul: 0.75, armyMul: 0.8, aggression: 0.4, blunder: 0.35, idle: 0.3, hunt: 0.4, commit: 0.35, trigger: 0.8, minRatio: 2.6, gang: 1, peace: 200, playerDefence: 1.5, pile: 1 },
-  normal: { interval: 2.5, maxAttacks: 2, reserve: 0.3, incomeMul: 0.95, armyMul: 0.95, aggression: 0.65, blunder: 0.15, idle: 0.1, hunt: 0.6, commit: 0.45, trigger: 0.65, minRatio: 1.8, gang: 1.3, peace: 120, playerDefence: 1.25, pile: 2 },
-  hard: { interval: 1.6, maxAttacks: 3, reserve: 0.2, incomeMul: 1.1, armyMul: 1.1, aggression: 0.9, blunder: 0.06, idle: 0, hunt: 1, commit: 0.55, trigger: 0.55, minRatio: 1.3, gang: 1.6, peace: 75, playerDefence: 1.1, pile: 3 },
-  expert: { interval: 1, maxAttacks: 4, reserve: 0.12, incomeMul: 1.25, armyMul: 1.2, aggression: 1.2, blunder: 0, idle: 0, hunt: 1.5, commit: 0.6, trigger: 0.45, minRatio: 1, gang: 2, peace: 30, playerDefence: 1, pile: 99 },
+  easy: { interval: 4, maxAttacks: 1, reserve: 0.4, incomeMul: 0.75, armyMul: 0.8, aggression: 0.4, blunder: 0.35, idle: 0.3, hunt: 0.4, commit: 0.35, trigger: 0.8, minRatio: 2.6, gang: 1, peace: 180, playerDefence: 1.4, pile: 1, nukes: 0.2 },
+  normal: { interval: 2.2, maxAttacks: 2, reserve: 0.25, incomeMul: 1, armyMul: 1, aggression: 0.8, blunder: 0.1, idle: 0.05, hunt: 0.8, commit: 0.5, trigger: 0.6, minRatio: 1.5, gang: 1.4, peace: 90, playerDefence: 1.1, pile: 3, nukes: 0.7 },
+  hard: { interval: 1.4, maxAttacks: 3, reserve: 0.18, incomeMul: 1.15, armyMul: 1.15, aggression: 1, blunder: 0.04, idle: 0, hunt: 1.2, commit: 0.58, trigger: 0.5, minRatio: 1.2, gang: 1.8, peace: 60, playerDefence: 1, pile: 4, nukes: 1.1 },
+  expert: { interval: 1, maxAttacks: 4, reserve: 0.12, incomeMul: 1.25, armyMul: 1.2, aggression: 1.2, blunder: 0, idle: 0, hunt: 1.5, commit: 0.6, trigger: 0.45, minRatio: 1, gang: 2, peace: 30, playerDefence: 1, pile: 99, nukes: 1.4 },
 }

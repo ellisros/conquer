@@ -1,14 +1,15 @@
 import { sound } from '../audio/sound'
 import type { Scene } from '../render/pixelView'
 import { hire, hireOffer } from '../sim/army'
-import { AI, B, PERSONA, RANKS } from '../sim/balance'
+import { AI, B, PERSONA, RANKS, WEAPON_INFO } from '../sim/balance'
 import { boatLimit, launchBoat, ownMasses } from '../sim/boats'
 import { buildingAt, canPlace, demolish, placeBuilding } from '../sim/buildings'
 import { acceptOffer, atPeace, breakPact, declineOffer, pactWith, peaceWill, proposePeace } from '../sim/diplomacy'
 import { retreat, startAttack, type ActionResult } from '../sim/attacks'
 import { PLAYER_ID, createGame, needsSpawn, spawnPlayer } from '../sim/state'
 import { step } from '../sim/step'
-import type { Building, BuildingType, GameState, MatchConfig } from '../sim/types'
+import { launchMissile, siloWait } from '../sim/missiles'
+import { WEAPONS, type Building, type BuildingType, type GameState, type MatchConfig, type Weapon } from '../sim/types'
 import type { World } from '../world/types'
 import { fmt } from '../ui/format'
 import { unlock } from './achievements'
@@ -31,6 +32,7 @@ export class Game implements Scene {
   selPixel: { x: number; y: number } | null = null
   hover: { x: number; y: number } | null = null
   placing: { type: BuildingType; x: number; y: number; ok: boolean } | null = null
+  aiming: { weapon: Weapon; x: number; y: number } | null = null
   /** bumps whenever React should re-render */
   version = 0
   toast: { id: number; text: string; tone: Tone } | null = null
@@ -163,6 +165,25 @@ export class Game implements Scene {
           break
         case 'offer':
           if (e.b === me) sound.play('select')
+          break
+        case 'launch': {
+          const wn = WEAPON_INFO[WEAPONS[e.n]].name
+          if (e.a === me) sound.play('launch')
+          else if (e.b === me) {
+            sound.play('siren')
+            this.announce({ title: `Incoming ${wn.toLowerCase()}!`, sub: `Launched by ${nm(e.a)}${e.n ? ' · air defence can stop it' : ''}`, tone: 'bad', icon: '☢', x: e.x, y: e.y })
+          } else if (e.n === 2) this.log(`${nm(e.a)} launched a hydrogen bomb at ${e.b >= 0 ? nm(e.b) : 'open land'}`, 'info', { x: e.x!, y: e.y! })
+          break
+        }
+        case 'intercept':
+          if (e.a === me) { this.log(`Air defence shot down ${nm(e.b)}'s ${WEAPON_INFO[WEAPONS[e.n]].name.toLowerCase()}`, 'good'); if (this.player.intercepts >= 5) this.achieve('shield') }
+          else if (e.b === me) this.log(`Your ${WEAPON_INFO[WEAPONS[e.n]].name.toLowerCase()} was shot down by ${nm(e.a)}`, 'bad')
+          break
+        case 'blast':
+          if (e.a === me) {
+            if (e.b >= 0 && e.b !== me) this.log(`Direct hit on ${nm(e.b)}${e.n ? ` · ${fmt(e.n)} px burned` : ''}`, 'good', { x: e.x!, y: e.y! })
+            if (e.n > 2500) this.achieve('nuke')
+          } else if (e.b === me) this.log(`${nm(e.a)}'s missile hit your land${e.n ? ` · ${fmt(e.n)} px burned` : ''}`, 'bad', { x: e.x!, y: e.y! })
           break
         case 'betrayal':
           if (e.b === me) {
@@ -352,8 +373,33 @@ export class Game implements Scene {
 
   private fail(reason: string): ActionResult { sound.play('error'); this.say(reason, 'bad'); return { ok: false, reason } }
 
+  /** Arm a weapon: the next map click launches it. Toggles off if already armed. */
+  startAiming(weapon: Weapon) {
+    if (this.aiming?.weapon === weapon) { this.aiming = null; this.notify(); return }
+    if (!this.player.counts.silo) { this.fail('Build a missile silo first (S)'); return }
+    this.placing = null
+    this.aiming = { weapon, x: this.hover?.x ?? -1, y: this.hover?.y ?? -1 }
+    this.notify()
+  }
+
+  cancelAiming() { if (this.aiming) { this.aiming = null; this.notify() } }
+
+  fire(x: number, y: number, keep = false): ActionResult {
+    const a = this.aiming
+    if (!a) return { ok: false, reason: 'No weapon armed' }
+    const r = launchMissile(this.state, this.world, PLAYER_ID, a.weapon, x, y)
+    if (!r.ok) return this.fail(r.reason)
+    if (!keep) this.aiming = null
+    this.notify()
+    return r
+  }
+
+  /** Seconds until a silo is ready (0 now, Infinity if none). */
+  get siloWait() { return siloWait(this.state, PLAYER_ID) }
+
   startPlacing(type: BuildingType) {
     if (this.placing?.type === type) { this.placing = null; this.notify(); return }
+    this.aiming = null
     this.placing = { type, x: -1, y: -1, ok: false }
     this.notify()
   }

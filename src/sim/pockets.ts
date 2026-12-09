@@ -1,6 +1,7 @@
 import type { World } from '../world/types'
 import { B } from './balance'
 import { pushEvent, pushFx } from './events'
+import { inCrater } from './missiles'
 import { setOwner } from './territory'
 import type { GameState } from './types'
 
@@ -42,7 +43,7 @@ export function collapsePockets(s: GameState, w: World) {
         if (comp[q] < 0) { comp[q] = c; stack[top++] = q }
       }
     }
-    if (!open && around > 0 && size <= B.POCKET_MAX) {
+    if (!open && around > 0 && size <= B.POCKET_MAX && !(v === 0 && inCrater(s, sx / size, sy / size))) {
       const taker = s.empires[around - 1]
       const ok = v === 0 ? true : size < s.empires[v - 1].pixels * 0.5 && size <= taker.pixels * 0.25
       if (ok && taker.alive) { annex.set(c, around); info.push({ x: Math.round(sx / size), y: Math.round(sy / size), n: size, from: v - 1, to: around - 1 }) }

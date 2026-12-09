@@ -6,7 +6,7 @@ import { pushEvent, pushFx } from './events'
 import { connectRails } from './rails'
 import { draw } from './rng'
 import { N8, inBounds, isCoastal, setOwner } from './territory'
-import { BUILDING_TYPES, type Building, type BuildingType, type GameState } from './types'
+import { BUILDING_TYPES, RAILED, type Building, type BuildingType, type GameState } from './types'
 
 const G = 16
 const gkey = (x: number, y: number) => ((y / G) | 0) * 4096 + ((x / G) | 0)
@@ -30,7 +30,7 @@ export function reindexBuildings(s: GameState) {
     if (cell) cell.push(b); else s.bgrid.set(k, [b])
   }
   s.postsBy = s.empires.map(() => [])
-  for (const e of s.empires) e.counts = { city: 0, factory: 0, port: 0, post: 0 }
+  for (const e of s.empires) e.counts = { city: 0, factory: 0, port: 0, post: 0, barracks: 0, sam: 0, silo: 0 }
   for (const b of s.buildings) {
     s.empires[b.owner].counts[b.type]++
     if (b.type === 'post') s.postsBy[b.owner].push(b)
@@ -70,10 +70,10 @@ export function placeBuilding(s: GameState, w: World, empire: number, type: Buil
     if (e.gold < cost) return { ok: false, reason: 'Not enough gold' }
     e.gold -= cost
   }
-  const b: Building = { id: s.nextId++, type, owner: empire, x, y, t0: s.time, nextShot: s.time + 1, threatT: -1e9, threatX: x, threatY: y, nextShip: s.time + 4 + draw(s) * B.PORT_SHIP_INTERVAL }
+  const b: Building = { id: s.nextId++, type, owner: empire, x, y, t0: s.time, nextShot: type === 'post' ? s.time + 1 : s.time, threatT: -1e9, threatX: x, threatY: y, nextShip: s.time + 4 + draw(s) * B.PORT_SHIP_INTERVAL }
   s.buildings.push(b)
   reindexBuildings(s)
-  if (type !== 'post') connectRails(s, w, b)
+  if (RAILED.has(type)) connectRails(s, w, b)
   pushEvent(s, 'built', empire, -1, BUILDING_TYPES.indexOf(type))
   return { ok: true }
 }

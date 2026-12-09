@@ -6,6 +6,7 @@ import { buildFromRaw, prepareWorld } from '../world/world'
 import { startAttack, retreat } from './attacks'
 import { launchBoat } from './boats'
 import { acceptOffer, atPeace, breakPact, peaceWill, proposePeace, stepDiplomacy } from './diplomacy'
+import { launchMissile } from './missiles'
 import { collapsePockets } from './pockets'
 import { B, captureRate } from './balance'
 import { canPlace, placeBuilding } from './buildings'
@@ -29,7 +30,7 @@ function duel(world = flatWorld(), split = 100, gap = 0): GameState {
   const s = createGame(world, cfg())
   for (let p = 0; p < s.owner.length; p++) setOwner(s, world, p, 0)
   s.buildings = []
-  s.empires.forEach((e) => { e.counts = { city: 0, factory: 0, port: 0, post: 0 } })
+  s.empires.forEach((e) => { e.counts = { city: 0, factory: 0, port: 0, post: 0, barracks: 0, sam: 0, silo: 0 } })
   s.postsBy = s.empires.map(() => [])
   for (let y = 0; y < world.h; y++) for (let x = 0; x < world.w; x++) {
     const p = y * world.w + x
@@ -174,7 +175,7 @@ describe('buildings', () => {
       if ((x >= 40 && x < 100) || (x >= 250 && x < 290)) setOwner(s, world, y * 400 + x, x < 100 ? 1 : 2)
     }
     s.buildings = []
-    s.empires.forEach((e) => { e.counts = { city: 0, factory: 0, port: 0, post: 0 } })
+    s.empires.forEach((e) => { e.counts = { city: 0, factory: 0, port: 0, post: 0, barracks: 0, sam: 0, silo: 0 } })
     expect(placeBuilding(s, world, 0, 'port', 99, 100, true).ok).toBe(true)
     expect(placeBuilding(s, world, 1, 'port', 250, 100, true).ok).toBe(true)
     let sailed = false
@@ -403,5 +404,98 @@ describe('expansion shape', () => {
     expect(shift).toBeGreaterThan(2) // leans toward the click...
     expect(Math.abs(p.sy / p.pixels - cy0)).toBeLessThan(1.5) // ...along the click's line
     expect(Math.min(...p.edge.map((q) => q % world.w))).toBeLessThan(left0 - 1) // and the far side still grows
+  })
+})
+
+const why = (r: { ok: boolean; reason?: string }) => r.reason ?? ''
+
+describe('missiles', () => {
+  const armed = () => {
+    const world = flatWorld()
+    const s = duel(world)
+    s.empires.forEach((e) => { e.thinkAt = Infinity })
+    s.empires[0].gold = 1e5; s.empires[1].gold = 1e5
+    expect(placeBuilding(s, world, 0, 'silo', 20, 80).ok).toBe(true)
+    return { s, world }
+  }
+  const fly = (s: GameState, world: ReturnType<typeof flatWorld>, secs = 6) => { for (let i = 0; i < secs * 10; i++) step(s, world) }
+
+  it('needs a silo, gold, and a ready silo; refuses own land', () => {
+    const { s, world } = armed()
+    expect(why(launchMissile(s, world, 1, 'atom', 40, 80))).toMatch(/silo/i)
+    expect(why(launchMissile(s, world, 0, 'atom', 30, 80))).toMatch(/own land/)
+    s.empires[0].gold = 10
+    expect(launchMissile(s, world, 0, 'atom', 130, 80).ok).toBe(false)
+    s.empires[0].gold = 1e5
+    expect(launchMissile(s, world, 0, 'atom', 130, 80).ok).toBe(true)
+    expect(why(launchMissile(s, world, 0, 'atom', 130, 80))).toMatch(/reloading/)
+  })
+
+  it('an atom bomb burns ground zero to unclaimed land and destroys buildings', () => {
+    const { s, world } = armed()
+    expect(placeBuilding(s, world, 1, 'city', 130, 80).ok).toBe(true)
+    const px0 = s.empires[1].pixels
+    expect(launchMissile(s, world, 0, 'atom', 130, 80).ok).toBe(true)
+    fly(s, world)
+    expect(s.missiles.length).toBe(0)
+    expect(s.owner[80 * world.w + 130]).toBe(0)
+    expect(s.empires[1].pixels).toBeLessThan(px0 - 400)
+    expect(s.buildings.some((b) => b.owner === 1)).toBe(false)
+  })
+
+  it('a strike kills troops and buildings but keeps the land', () => {
+    const { s, world } = armed()
+    expect(placeBuilding(s, world, 1, 'factory', 130, 80).ok).toBe(true)
+    s.empires[1].troops = 4000
+    const px0 = s.empires[1].pixels
+    expect(launchMissile(s, world, 0, 'strike', 130, 80).ok).toBe(true)
+    fly(s, world)
+    expect(s.empires[1].pixels).toBe(px0)
+    expect(s.empires[1].troops).toBeLessThan(4000)
+    expect(s.buildings.some((b) => b.owner === 1)).toBe(false)
+  })
+
+  it('air defence shoots missiles down and then reloads', () => {
+    const { s, world } = armed()
+    expect(placeBuilding(s, world, 1, 'sam', 140, 80).ok).toBe(true)
+    s.rng = 1
+    let downed = 0
+    for (let i = 0; i < 12; i++) {
+      for (const b of s.buildings) b.nextShot = 0
+      const before = s.empires[1].intercepts
+      expect(launchMissile(s, world, 0, 'strike', 125, 60).ok).toBe(true)
+      fly(s, world)
+      downed += s.empires[1].intercepts - before
+    }
+    expect(downed).toBeGreaterThan(6)
+    expect(downed).toBeLessThan(12)
+  })
+
+  it('no launches at treaty partners', () => {
+    const { s, world } = armed()
+    s.pacts.push({ a: 0, b: 1, until: 999 })
+    expect(why(launchMissile(s, world, 0, 'strike', 130, 80))).toMatch(/treaty/i)
+  })
+
+  it('missiles in flight survive save and load', () => {
+    const { s, world } = armed()
+    expect(launchMissile(s, world, 0, 'atom', 130, 80).ok).toBe(true)
+    const back = deserialize(JSON.parse(JSON.stringify(serialize(s))), world)
+    expect(back.missiles.length).toBe(1)
+  })
+})
+
+describe('barracks', () => {
+  it('speed up training', () => {
+    const run = (n: number) => {
+      const world = flatWorld()
+      const s = duel(world)
+      s.empires.forEach((e) => { e.thinkAt = Infinity })
+      s.empires[0].troops = 0
+      s.empires[0].counts.barracks = n
+      for (let i = 0; i < 50; i++) step(s, world)
+      return s.empires[0].troops
+    }
+    expect(run(3)).toBeGreaterThan(run(0) * 1.3)
   })
 })

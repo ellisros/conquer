@@ -1,7 +1,7 @@
 import type { World } from '../world/types'
 import { B } from './balance'
 import { astar, simplify } from './path'
-import type { Building, GameState, Rail } from './types'
+import { RAILED, type Building, type GameState, type Rail } from './types'
 
 const CELL = 4
 
@@ -36,7 +36,7 @@ const links = (s: GameState, id: number) => s.rails.reduce((n, r) => n + (r.a ==
 
 /** Factories extend track to nearby infrastructure; new infrastructure joins the nearest factory. */
 export function connectRails(s: GameState, w: World, b: Building) {
-  const mine = s.buildings.filter((o) => o.owner === b.owner && o !== b && o.type !== 'post')
+  const mine = s.buildings.filter((o) => o.owner === b.owner && o !== b && RAILED.has(o.type))
   const dist = (o: Building) => Math.hypot(o.x - b.x, o.y - b.y)
   let targets: Building[]
   if (b.type === 'factory') {

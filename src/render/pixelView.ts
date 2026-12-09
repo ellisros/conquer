@@ -1,5 +1,5 @@
-import { B } from '../sim/balance'
-import type { Building, BuildingType, GameState } from '../sim/types'
+import { B, WEAPON_INFO } from '../sim/balance'
+import type { BuildingType, GameState, Weapon } from '../sim/types'
 import { sound } from '../audio/sound'
 import { fmt } from '../ui/format'
 import type { World } from '../world/types'
@@ -18,6 +18,8 @@ export interface Scene {
   focus: { x: number; y: number } | null
   /** countries at peace with the player (drawn with a treaty mark) */
   peaceWith?: (id: number) => boolean
+  /** missile targeting reticle */
+  aiming?: { weapon: Weapon; x: number; y: number } | null
 }
 
 export interface ViewHandlers {
@@ -72,6 +74,11 @@ export class PixelView {
   private downAt = 0
   private shots: Shot[] = []
   private booms: Boom[] = []
+  /** warhead detonations: w = weapon index (0 strike, 1 atom, 2 hydrogen) */
+  private blasts: { x: number; y: number; r: number; t0: number; w: number }[] = []
+  private shake = { t0: 0, mag: 0 }
+  /** sim time interpolation, so missiles glide between 10 Hz sim steps */
+  private clock = { t: 0, wall: 0, rate: 1 }
   private seenBuildings = new Map<number, number>()
   private seeded = false
   private pendingPaint = false
@@ -558,6 +565,15 @@ export class PixelView {
         if (f.n < 25) continue
         this.rings.push({ x: f.x, y: f.y, r0: Math.sqrt(f.n / Math.PI), t0: now, dur: 900, color: st.empires[f.c].color })
         if (f.c === me || this.view.k > 1.2) this.floaters.push({ x: f.x, y: f.y, t0: now, text: `+${fmt(f.n)} px`, color: f.c === me ? '#bff7ff' : '#fff', big: f.c === me })
+      } else if (f.k === 'blast') {
+        this.blasts.push({ x: f.x, y: f.y, r: f.r, t0: now, w: f.w })
+        const sx = this.view.x + f.x * this.view.k, sy = this.view.y + f.y * this.view.k
+        const near = sx > -200 && sy > -200 && sx < this.cw + 200 && sy < this.ch + 200
+        if (near) { sound.play(f.w ? 'nuke' : 'boom'); this.shake = { t0: now, mag: [3, 9, 18][f.w] } }
+      } else if (f.k === 'intercept') {
+        this.rings.push({ x: f.x, y: f.y, r0: 2, t0: now, dur: 600, color: '#ffffff' })
+        this.rings.push({ x: f.x, y: f.y, r0: 1, t0: now + 90, dur: 500, color: '#7fd3ff' })
+        sound.play('intercept')
       } else if (f.k === 'fall') {
         this.rings.push({ x: f.x, y: f.y, r0: 6, t0: now, dur: 1300, color: '#ffffff' })
         this.rings.push({ x: f.x, y: f.y, r0: 3, t0: now + 160, dur: 1100, color: st.empires[f.c].color })
@@ -570,7 +586,10 @@ export class PixelView {
     const { ctx, view } = this
     const { world, state } = this.scene
     const k = view.k
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
+    const st = (now - this.shake.t0) / 700
+    const mag = st < 1 ? this.shake.mag * (1 - st) ** 2 : 0
+    const ox = mag ? (Math.random() - 0.5) * mag : 0, oy = mag ? (Math.random() - 0.5) * mag : 0
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, ox * this.dpr, oy * this.dpr)
     ctx.fillStyle = '#1d4c7c'
     ctx.fillRect(0, 0, this.cw, this.ch)
     ctx.imageSmoothingEnabled = k < 1
@@ -589,6 +608,7 @@ export class PixelView {
     this.drawPostRadius(state)
     ctx.restore()
 
+    this.drawCraters(state, now)
     this.drawRings(now)
     this.drawShips(state)
     this.drawBoats(state)
@@ -596,8 +616,11 @@ export class PixelView {
     this.drawLabels(state, now)
     this.drawAttacks(state)
     this.drawVfx(now)
+    this.drawMissiles(state, now)
+    this.drawBlasts(now)
     this.drawFloaters(now)
     this.drawGhost()
+    this.drawAim(state, now)
     this.drawFocus(now)
   }
 
@@ -662,16 +685,18 @@ export class PixelView {
 
   private drawPostRadius(st: GameState) {
     const sel = st.buildings.find((b) => b.id === this.scene.selectedBuilding)
-    const list: Building[] = sel?.type === 'post' ? [sel] : []
+    const R = (t?: BuildingType) => (t === 'post' ? B.POST_RADIUS : t === 'sam' ? B.SAM_RADIUS : 0)
     const pl = this.scene.placing
-    for (const b of list) this.radius(b.x + 0.5, b.y + 0.5, st.empires[b.owner].color)
-    if (pl?.type === 'post' && pl.x >= 0) this.radius(pl.x + 0.5, pl.y + 0.5, pl.ok ? '#6bff9a' : '#ff6b6b')
+    if (sel && R(sel.type)) this.radius(sel.x + 0.5, sel.y + 0.5, st.empires[sel.owner].color, R(sel.type))
+    if (pl && R(pl.type) && pl.x >= 0) this.radius(pl.x + 0.5, pl.y + 0.5, pl.ok ? '#6bff9a' : '#ff6b6b', R(pl.type))
+    // While placing air defence, show the cover your existing sites give.
+    if (pl?.type === 'sam') for (const b of st.buildings) if (b.type === 'sam' && b.owner === this.scene.playerId) this.radius(b.x + 0.5, b.y + 0.5, '#7fd3ff', B.SAM_RADIUS)
   }
 
-  private radius(x: number, y: number, color: string) {
+  private radius(x: number, y: number, color: string, R: number) {
     const { ctx } = this
     const k = this.view.k
-    ctx.beginPath(); ctx.arc(x, y, B.POST_RADIUS, 0, Math.PI * 2)
+    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2)
     ctx.fillStyle = color + '1c'; ctx.fill()
     ctx.strokeStyle = color
     ctx.lineWidth = 1.5 / k
@@ -785,6 +810,20 @@ export class PixelView {
       ctx.beginPath(); ctx.arc(0, -3 * u, 1.1 * u, 0, Math.PI * 2); ctx.stroke()
       ctx.beginPath(); ctx.moveTo(0, -2 * u); ctx.lineTo(0, 3.6 * u); ctx.moveTo(-1.8 * u, -0.3 * u); ctx.lineTo(1.8 * u, -0.3 * u)
       ctx.moveTo(-3.4 * u, 1.2 * u); ctx.quadraticCurveTo(0, 5.8 * u, 3.4 * u, 1.2 * u); ctx.stroke()
+    } else if (type === 'barracks') {
+      // tent
+      ctx.beginPath(); ctx.moveTo(0, -4 * u); ctx.lineTo(4.2 * u, 3.4 * u); ctx.lineTo(-4.2 * u, 3.4 * u); ctx.closePath(); ctx.fill()
+      ctx.fillStyle = '#f8f6f0'; ctx.beginPath(); ctx.moveTo(0, -0.4 * u); ctx.lineTo(1.4 * u, 3.4 * u); ctx.lineTo(-1.4 * u, 3.4 * u); ctx.closePath(); ctx.fill()
+    } else if (type === 'sam') {
+      // radar dish on a mast
+      ctx.lineWidth = Math.max(1, u * 0.9)
+      ctx.beginPath(); ctx.arc(-0.6 * u, -0.8 * u, 3.4 * u, Math.PI * 0.15, Math.PI * 1.15); ctx.closePath(); ctx.fill()
+      ctx.beginPath(); ctx.moveTo(-0.6 * u, -0.8 * u); ctx.lineTo(2.6 * u, -3.6 * u); ctx.moveTo(0, 1.6 * u); ctx.lineTo(0, 4 * u); ctx.moveTo(-2.4 * u, 4 * u); ctx.lineTo(2.4 * u, 4 * u); ctx.stroke()
+    } else if (type === 'silo') {
+      // missile
+      ctx.beginPath(); ctx.moveTo(0, -4.6 * u); ctx.quadraticCurveTo(1.6 * u, -3 * u, 1.4 * u, 2 * u); ctx.lineTo(-1.4 * u, 2 * u); ctx.quadraticCurveTo(-1.6 * u, -3 * u, 0, -4.6 * u); ctx.fill()
+      ctx.beginPath(); ctx.moveTo(-1.4 * u, 0.4 * u); ctx.lineTo(-3 * u, 3.8 * u); ctx.lineTo(3 * u, 3.8 * u); ctx.lineTo(1.4 * u, 0.4 * u); ctx.closePath(); ctx.fill()
+      ctx.fillStyle = '#e5484d'; ctx.fillRect(-1.2 * u, -1.6 * u, 2.4 * u, 1 * u)
     } else {
       ctx.beginPath()
       ctx.moveTo(0, -4 * u); ctx.lineTo(3.4 * u, -2.6 * u); ctx.lineTo(3 * u, 1.2 * u); ctx.quadraticCurveTo(2 * u, 3.4 * u, 0, 4.4 * u)
@@ -800,6 +839,147 @@ export class PixelView {
     const sz = Math.max(12, Math.min(18, view.k * 3.2))
     const x = view.x + (g.x + 0.5) * view.k, y = view.y + (g.y + 0.5) * view.k
     this.icon(g.type, x, y, sz, g.ok ? '#3ddc97' : '#e5484d', 0.85)
+  }
+
+  // ---- strategic weapons -----------------------------------------------------
+
+  /** Sim time, interpolated between steps at the observed sim rate. */
+  private simTime(st: GameState, now: number) {
+    const c = this.clock
+    if (st.time !== c.t) {
+      const dw = (now - c.wall) / 1000
+      if (c.wall && dw > 0 && dw < 1 && st.time > c.t) c.rate = c.rate * 0.7 + ((st.time - c.t) / dw) * 0.3
+      c.t = st.time; c.wall = now
+    }
+    return c.t + Math.min(0.25, ((now - c.wall) / 1000) * c.rate)
+  }
+
+  /** Radioactive ground: a sickly glow with a hazard ring, fading as the fallout decays. */
+  private drawCraters(st: GameState, now: number) {
+    if (!st.craters.length) return
+    const { ctx, view } = this
+    for (const c of st.craters) {
+      const left = Math.max(0, Math.min(1, (c.until - st.time) / B.FALLOUT))
+      const x = view.x + (c.x + 0.5) * view.k, y = view.y + (c.y + 0.5) * view.k, r = c.r * view.k
+      if (x < -r || y < -r || x > this.cw + r || y > this.ch + r) continue
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+      g.addColorStop(0, `rgba(40,28,18,${0.55 * left})`)
+      g.addColorStop(0.55, `rgba(120,160,40,${0.35 * left})`)
+      g.addColorStop(1, 'rgba(160,220,60,0)')
+      ctx.fillStyle = g
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill()
+      if (r > 10) {
+        ctx.globalAlpha = left * (0.45 + 0.25 * Math.sin(now / 300))
+        ctx.strokeStyle = '#c8ff4a'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 5])
+        ctx.beginPath(); ctx.arc(x, y, r * 0.92, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1
+      }
+    }
+  }
+
+  /** Missiles arc over the map with a smoke trail; their target is marked so the victim can see it coming. */
+  private drawMissiles(st: GameState, now: number) {
+    if (!st.missiles.length) return
+    const { ctx, view } = this
+    const t = this.simTime(st, now)
+    const me = this.scene.playerId
+    for (const m of st.missiles) {
+      const u = Math.max(0, Math.min(1, (t - m.t0) / m.dur))
+      const d = Math.hypot(m.x1 - m.x0, m.y1 - m.y0)
+      const lift = Math.min(160, d * 0.35)
+      const at = (q: number): [number, number] => [view.x + (m.x0 + (m.x1 - m.x0) * q + 0.5) * view.k, view.y + (m.y0 + (m.y1 - m.y0) * q + 0.5) * view.k - Math.sin(q * Math.PI) * lift * view.k]
+      const big = m.weapon !== 'strike'
+      const color = st.empires[m.owner].color
+      // target marker
+      const tx = view.x + (m.x1 + 0.5) * view.k, ty = view.y + (m.y1 + 0.5) * view.k
+      const rr = Math.max(6, WEAPON_INFO[m.weapon].radius * view.k)
+      const danger = st.owner[m.y1 * this.scene.world.w + m.x1] === me + 1
+      ctx.strokeStyle = danger ? '#ff4d4d' : 'rgba(255,255,255,0.7)'; ctx.lineWidth = danger ? 2 : 1.2
+      ctx.globalAlpha = 0.5 + 0.5 * Math.abs(Math.sin(now / (danger ? 120 : 250)))
+      ctx.setLineDash([6, 4]); ctx.lineDashOffset = now / 40
+      ctx.beginPath(); ctx.arc(tx, ty, rr, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([])
+      ctx.beginPath(); ctx.moveTo(tx - 5, ty); ctx.lineTo(tx + 5, ty); ctx.moveTo(tx, ty - 5); ctx.lineTo(tx, ty + 5); ctx.stroke()
+      ctx.globalAlpha = 1
+      // trail
+      ctx.lineCap = 'round'
+      for (let i = 0; i < 18; i++) {
+        const q0 = u - (i + 1) * 0.02, q1 = u - i * 0.02
+        if (q1 <= 0) break
+        const [ax, ay] = at(Math.max(0, q0)), [bx, by] = at(q1)
+        ctx.strokeStyle = i < 2 ? '#ffd27a' : 'rgba(220,220,220,1)'
+        ctx.globalAlpha = (1 - i / 18) * 0.7
+        ctx.lineWidth = (big ? 3.2 : 2) * (1 + i * 0.08)
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke()
+      }
+      ctx.globalAlpha = 1
+      const [hx, hy] = at(u)
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(hx, hy, big ? 4.5 : 3, 0, Math.PI * 2); ctx.fill()
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hx, hy, big ? 2.2 : 1.4, 0, Math.PI * 2); ctx.fill()
+    }
+  }
+
+  /** Detonations: flash, fireball, shockwave, then a smoke ring. Sized to the weapon, not the zoom. */
+  private drawBlasts(now: number) {
+    const { ctx, view } = this
+    this.blasts = this.blasts.filter((b) => now - b.t0 < 2600)
+    for (const b of this.blasts) {
+      const t = (now - b.t0) / 2600
+      const x = view.x + (b.x + 0.5) * view.k, y = view.y + (b.y + 0.5) * view.k
+      const r = Math.max(5, b.r * view.k)
+      if (b.w && t < 0.06) {
+        ctx.globalAlpha = (1 - t / 0.06) * (b.w === 2 ? 0.75 : 0.4)
+        ctx.fillStyle = '#fffbe8'; ctx.fillRect(0, 0, this.cw, this.ch)
+      }
+      const fire = Math.min(1, t / 0.12)
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r * (0.4 + fire * 0.75))
+      g.addColorStop(0, `rgba(255,255,235,${Math.max(0, 1 - t * 1.6)})`)
+      g.addColorStop(0.35, `rgba(255,190,80,${Math.max(0, 0.95 - t * 1.4)})`)
+      g.addColorStop(0.75, `rgba(230,80,30,${Math.max(0, 0.7 - t * 1.1)})`)
+      g.addColorStop(1, 'rgba(60,30,20,0)')
+      ctx.globalAlpha = 1; ctx.fillStyle = g
+      ctx.beginPath(); ctx.arc(x, y, r * (0.4 + fire * 0.75), 0, Math.PI * 2); ctx.fill()
+      const sw = Math.min(1, t / 0.45)
+      ctx.globalAlpha = Math.max(0, 1 - sw)
+      ctx.strokeStyle = '#fff3d0'; ctx.lineWidth = 2 + (b.w ? 3 : 1) * (1 - sw)
+      ctx.beginPath(); ctx.arc(x, y, r * (0.5 + sw * 1.8), 0, Math.PI * 2); ctx.stroke()
+      if (t > 0.15) {
+        const sm = (t - 0.15) / 0.85
+        ctx.globalAlpha = 0.45 * (1 - sm)
+        ctx.fillStyle = '#4a4440'
+        for (let i = 0; i < 8; i++) {
+          const a = i * 0.785 + b.x
+          ctx.beginPath(); ctx.arc(x + Math.cos(a) * r * (0.6 + sm * 0.5), y + Math.sin(a) * r * (0.6 + sm * 0.5) - sm * r * 0.4, r * (0.22 + sm * 0.2), 0, Math.PI * 2); ctx.fill()
+        }
+      }
+      ctx.globalAlpha = 1
+    }
+  }
+
+  /** Launch reticle: blast radius at the cursor, and enemy air defence that covers it. */
+  private drawAim(st: GameState, now: number) {
+    const a = this.scene.aiming
+    if (!a || a.x < 0) return
+    const { ctx, view } = this
+    ctx.save()
+    ctx.setLineDash([4, 4])
+    for (const b of st.buildings) {
+      if (b.type !== 'sam' || b.owner === this.scene.playerId) continue
+      const bx = view.x + (b.x + 0.5) * view.k, by = view.y + (b.y + 0.5) * view.k, R = B.SAM_RADIUS * view.k
+      if (bx < -R || by < -R || bx > this.cw + R || by > this.ch + R) continue
+      const covers = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 <= B.SAM_RADIUS ** 2
+      ctx.strokeStyle = covers ? 'rgba(127,211,255,0.95)' : 'rgba(127,211,255,0.35)'; ctx.lineWidth = covers ? 2 : 1
+      ctx.beginPath(); ctx.arc(bx, by, R, 0, Math.PI * 2); ctx.stroke()
+    }
+    ctx.setLineDash([])
+    const x = view.x + (a.x + 0.5) * view.k, y = view.y + (a.y + 0.5) * view.k
+    const r = Math.max(6, WEAPON_INFO[a.weapon].radius * view.k)
+    ctx.fillStyle = 'rgba(255,80,60,0.16)'; ctx.strokeStyle = '#ff5a3c'; ctx.lineWidth = 2
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+    ctx.rotate(0)
+    const s = 9 + Math.sin(now / 150) * 2
+    ctx.beginPath()
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(x + dx * (r + 3), y + dy * (r + 3)); ctx.lineTo(x + dx * (r + 3 + s), y + dy * (r + 3 + s)) }
+    ctx.stroke()
+    ctx.restore()
   }
 
   // ---- fronts, vfx ---------------------------------------------------------

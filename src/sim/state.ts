@@ -141,7 +141,7 @@ export function createGame(world: World, config: MatchConfig): GameState {
   const s: GameState = {
     worldId: world.id, config, time: 0, rng: (config.seed * 2654435761) >>> 0, nextId: 1, nextSeq: 1,
     owner: new Uint8Array(n), edgePos: new Int32Array(n).fill(-1),
-    empires: [], attacks: [], buildings: [], postsBy: [], rails: [], ships: [], boats: [], pacts: [], offers: [], asks: [], goals: [], goalsDone: 0, events: [], fx: [], changed: [], fullRepaint: true,
+    empires: [], attacks: [], buildings: [], postsBy: [], rails: [], ships: [], boats: [], pacts: [], missiles: [], craters: [], offers: [], asks: [], goals: [], goalsDone: 0, events: [], fx: [], changed: [], fullRepaint: true,
     over: false, winner: -1,
   }
   // startX < 0: the player picks a spot on the map before the clock starts (see spawnPlayer).
@@ -160,8 +160,8 @@ export function createGame(world: World, config: MatchConfig): GameState {
       id: i, name: player ? 'You' : makeName(s, used),
       color: player ? PLAYER_COLOR : hslToHex(hue, sat, lig),
       isPlayer: player, alive: true, gold: 0, troops: 0, pop: 0, maxPop: 0, troopCap: 0, income: 0, railBoost: 0,
-      pixels: 0, sx: 0, sy: 0, edge: [], incomeMul: 1, armyMul: 1, thinkAt: Infinity, hitBy: -1, hitAt: -1e9, betrayedBy: -1,
-      counts: { city: 0, factory: 0, port: 0, post: 0 },
+      pixels: 0, sx: 0, sy: 0, edge: [], incomeMul: 1, armyMul: 1, thinkAt: Infinity, hitBy: -1, hitAt: -1e9, betrayedBy: -1, launched: 0, intercepts: 0,
+      counts: { city: 0, factory: 0, port: 0, post: 0, barracks: 0, sam: 0, silo: 0 },
       armyShare: B.ARMY_SHARE, away: 0, persona: player ? 'opportunist' : PERSONAS[Math.floor(draw(s) * PERSONAS.length)],
       kills: 0, tradeGold: 0, rank: 0, peak: 0, landings: 0, pockets: 0,
     }

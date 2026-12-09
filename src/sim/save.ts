@@ -45,9 +45,11 @@ export function deserialize(save: SavedGame, w: World): GameState {
     fullRepaint: true,
     // saves from before diplomacy
     pacts: save.state.pacts ?? [],
+    missiles: save.state.missiles ?? [],
+    craters: save.state.craters ?? [],
     offers: save.state.offers ?? [],
     asks: save.state.asks ?? [],
-    empires: save.state.empires.map((e) => ({ ...e, betrayedBy: e.betrayedBy ?? -1, edge: [] })),
+    empires: save.state.empires.map((e) => ({ ...e, betrayedBy: e.betrayedBy ?? -1, launched: e.launched ?? 0, intercepts: e.intercepts ?? 0, edge: [] })),
   } as GameState
   rebuildTerritory(s, w)
   reindexBuildings(s)

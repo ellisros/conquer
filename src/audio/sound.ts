@@ -5,7 +5,7 @@
 
 export type Sfx =
   | 'click' | 'select' | 'attack' | 'capture' | 'boom' | 'build' | 'coin' | 'alert'
-  | 'goal' | 'rank' | 'conquer' | 'annex' | 'boat' | 'land' | 'error' | 'victory' | 'defeat' | 'hire' | 'spawn'
+  | 'goal' | 'rank' | 'conquer' | 'annex' | 'boat' | 'land' | 'error' | 'victory' | 'defeat' | 'hire' | 'spawn' | 'launch' | 'nuke' | 'intercept' | 'siren'
 
 export interface AudioSettings { master: number; sfx: number; music: number; muted: boolean }
 
@@ -132,6 +132,12 @@ class Sound {
       case 'spawn': [262, 330, 392, 523].forEach((f, i) => this.tone(f, 0.35, { vol: 0.07, type: 'triangle', at: i * 0.06 })); break
       case 'victory': [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.9, { vol: 0.1, type: 'triangle', at: i * 0.14 })); break
       case 'defeat': [392, 349, 311, 262].forEach((f, i) => this.tone(f, 0.8, { vol: 0.09, type: 'triangle', at: i * 0.22 })); break
+      case 'launch': this.hiss(1.1, { vol: 0.16, freq: 700, q: 0.4, type: 'bandpass' }); this.tone(110, 1, { vol: 0.12, to: 320, type: 'sawtooth', filter: 900, attack: 0.15 }); break
+      case 'nuke':
+        this.tone(55, 2.2, { vol: 0.45, to: 28 }); this.hiss(2.6, { vol: 0.32, freq: 260, q: 0.4 })
+        this.hiss(1.2, { vol: 0.18, freq: 1600, q: 0.5, at: 0.05 }); this.tone(80, 1.6, { vol: 0.2, to: 35, type: 'sawtooth', filter: 300, at: 0.1 }); break
+      case 'intercept': this.tone(1400, 0.12, { vol: 0.07, type: 'square', filter: 3000, to: 700 }); this.hiss(0.3, { vol: 0.12, freq: 2200, q: 0.8, at: 0.08 }); break
+      case 'siren': for (let i = 0; i < 3; i++) { this.tone(520, 0.32, { vol: 0.07, type: 'sawtooth', filter: 1500, to: 880, at: i * 0.6 }); this.tone(880, 0.26, { vol: 0.07, type: 'sawtooth', filter: 1500, to: 520, at: i * 0.6 + 0.32 }) } break
     }
   }
 
