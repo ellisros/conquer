@@ -13,8 +13,8 @@ const targetVal = (a: Attack) => a.target + 1
 
 /**
  * Frontier order = chamfer distance from the starting border (orthogonal 1, diagonal 1.41), a nudge
- * for pixels already wrapped by our land (fills notches), a little noise, and (wars only) a gentle
- * pull toward the clicked target. Fronts advance as clean, slightly organic waves instead of scattered pixels.
+ * for pixels already wrapped by our land (fills notches), a little noise, and a pull toward the
+ * clicked target that makes the wave lean that way while still widening. Fronts advance as clean, slightly organic waves instead of scattered pixels.
  */
 function pushPixel(s: GameState, w: World, a: Attack, p: number, depth: number) {
   const x = p % w.w, y = (p / w.w) | 0
@@ -25,8 +25,7 @@ function pushPixel(s: GameState, w: World, a: Attack, p: number, depth: number) 
     if (inBounds(w, nx, ny) && s.owner[ny * w.w + nx] === own) wrap++
   }
   let key = depth - wrap * 0.35 + draw(s) * 0.3
-  // Free land is taken evenly along the whole border; only wars lean (gently) toward the click.
-  if (a.fx >= 0 && a.target >= 0) key += B.FOCUS_PULL * Math.hypot(x - a.fx, y - a.fy)
+  if (a.fx >= 0) key += B.FOCUS_PULL * Math.hypot(x - a.fx, y - a.fy)
   const prev = a.queued!.get(p)
   if (prev !== undefined && prev <= key + 0.05) return
   a.queued!.set(p, key)

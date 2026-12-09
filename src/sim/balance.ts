@@ -35,8 +35,11 @@ export const B = {
   KILL_RATIO: 0.5,
   MIN_ATTACK: 20,
   AI_GRACE: 30,
-  /** how hard an attack on a country leans toward the clicked point (expansion into free land never does) */
-  FOCUS_PULL: 0.06,
+  /**
+   * How hard a front leans toward the clicked point. The wave's outline becomes a conic with this
+   * eccentricity: 0.3 grows ~1.9x faster toward the click than away, without a narrow bulge.
+   */
+  FOCUS_PULL: 0.3,
   /** troop boats: speed (px/s), how many at once (+1 per port), landing cost multiplier */
   BOAT_SPEED: 38,
   BOATS_BASE: 2,
