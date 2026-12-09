@@ -1,0 +1,39 @@
+{
+  "name": "conquer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Real-time, map-based country conquest game for the browser.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "maps": "tsx scripts/build-maps.ts"
+  },
+  "dependencies": {
+    "@fontsource-variable/montserrat": "^5.3.1",
+    "lucide-react": "^1.89.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/d3-delaunay": "^6.0.4",
+    "@types/d3-geo": "^3.1.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/topojson-client": "^3.1.5",
+    "@vitejs/plugin-react": "^6.3.1",
+    "d3-delaunay": "^6.0.6",
+    "d3-geo": "^3.1.2",
+    "tailwindcss": "^4.3.5",
+    "topojson-client": "^3.1.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2",
+    "world-atlas": "^2.0.2",
+    "world-countries": "^5.1.0"
+  }
+}
