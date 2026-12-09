@@ -2,7 +2,7 @@ import type { Scene } from '../render/pixelView'
 import { B } from '../sim/balance'
 import { buildingAt, canPlace, demolish, placeBuilding } from '../sim/buildings'
 import { retreat, startAttack, type ActionResult } from '../sim/attacks'
-import { PLAYER_ID, createGame } from '../sim/state'
+import { PLAYER_ID, createGame, needsSpawn, spawnPlayer } from '../sim/state'
 import { step } from '../sim/step'
 import type { Building, BuildingType, GameState, MatchConfig } from '../sim/types'
 import type { World } from '../world/types'
@@ -25,6 +25,10 @@ export class Game implements Scene {
   /** bumps whenever React should re-render */
   version = 0
   toast: { id: number; text: string; tone: Tone } | null = null
+  /** recent world events, newest first */
+  feed: { id: number; text: string; tone: Tone; t: number }[] = []
+  /** before the clock starts the player picks a starting spot */
+  spawning: boolean
   private toastId = 0
   private listeners = new Set<() => void>()
   private acc = 0
@@ -34,6 +38,7 @@ export class Game implements Scene {
 
   constructor(public world: World, public state: GameState) {
     this.speed = state.config.speed
+    this.spawning = needsSpawn(state)
     this.lastSeq = state.nextSeq
   }
 
@@ -51,7 +56,7 @@ export class Game implements Scene {
 
   /** Advance by real elapsed seconds. */
   update(dt: number, nowMs: number) {
-    if (!this.paused && !this.state.over) {
+    if (!this.paused && !this.state.over && !this.spawning) {
       this.acc = Math.min(this.acc + dt * this.speed, 30)
       let n = 0
       while (this.acc >= B.STEP && n++ < 400) { step(this.state, this.world); this.acc -= B.STEP }
@@ -65,15 +70,38 @@ export class Game implements Scene {
   save() { return writeSave(this.state) }
 
   private scanEvents() {
-    const nm = (id: number) => (id < 0 ? 'Unclaimed land' : id === PLAYER_ID ? 'you' : this.state.empires[id].name)
+    const nm = (id: number) => (id < 0 ? 'unclaimed land' : id === PLAYER_ID ? 'You' : this.state.empires[id].name)
     for (const e of this.state.events) {
       if (e.seq < this.lastSeq) continue
-      if (e.kind === 'attack' && e.b === PLAYER_ID) this.say(`${nm(e.a)} is attacking you!`, 'bad')
-      else if (e.kind === 'attackEnd' && e.a === PLAYER_ID) this.say(e.n ? `Attack on ${nm(e.b)} stopped: no more reachable land` : `Attack on ${nm(e.b)} ran out of troops`, 'info')
-      else if (e.kind === 'eliminated' && e.a !== PLAYER_ID) this.say(`${nm(e.a)} has been destroyed`, 'info')
-      else if (e.kind === 'trade' && (e.a === PLAYER_ID || e.b === PLAYER_ID)) this.say(`Trade ship docked: +${e.a === PLAYER_ID ? e.n : Math.round(e.n * B.TRADE_PARTNER_SHARE)} gold`, 'good')
+      if (e.kind === 'attack' && e.b === PLAYER_ID) { this.say(`${nm(e.a)} is attacking you!`, 'bad'); this.log(`${nm(e.a)} attacked you`, 'bad') }
+      else if (e.kind === 'attack' && e.a === PLAYER_ID && e.b >= 0) this.log(`You declared war on ${nm(e.b)}`, 'info')
+      else if (e.kind === 'attackEnd' && e.a === PLAYER_ID && e.n) this.log(`Front with ${nm(e.b)} closed: nothing left to take`, 'info')
+      else if (e.kind === 'attackEnd' && e.a === PLAYER_ID) this.log(`Attack on ${nm(e.b)} ran out of troops`, 'info')
+      else if (e.kind === 'attackEnd' && e.b === PLAYER_ID && !e.n) this.log(`You held off ${nm(e.a)}`, 'good')
+      else if (e.kind === 'eliminated' && e.a !== PLAYER_ID) this.log(e.b >= 0 ? `${nm(e.b)} destroyed ${nm(e.a)}` : `${nm(e.a)} collapsed`, e.b === PLAYER_ID ? 'good' : 'info')
     }
     this.lastSeq = this.state.nextSeq
+  }
+
+  private log(text: string, tone: Tone) {
+    this.feed.unshift({ id: ++this.toastId, text, tone, t: this.state.time })
+    if (this.feed.length > 6) this.feed.pop()
+  }
+
+  /** Spawn phase: place (or move) the starting disc. */
+  spawnAt(x: number, y: number): boolean {
+    if (!this.spawning) return false
+    const ok = x >= 0 && spawnPlayer(this.state, this.world, x, y)
+    if (!ok) this.say(x >= 0 && this.isLand(x, y) ? 'Somebody already lives there' : 'Pick a spot on land', 'bad')
+    this.notify()
+    return ok
+  }
+
+  begin() {
+    if (!this.spawning || !this.player.pixels) return
+    this.spawning = false
+    this.paused = false
+    this.say('Expand! Click free land next to you and press Attack.', 'good')
   }
 
   say(text: string, tone: Tone = 'info') {
@@ -93,7 +121,7 @@ export class Game implements Scene {
 
   /** Is there an active attack fighting near this pixel? */
   contested(x: number, y: number, owner: number) {
-    return this.state.attacks.some((a) => a.lx >= 0 && (a.attacker === owner || a.target === owner) && (a.lx - x) ** 2 + (a.ly - y) ** 2 < 30 * 30)
+    return this.state.attacks.some((a) => a.lx >= 0 && (a.attacker === owner || a.target === owner) && (a.lx - x) ** 2 + (a.ly - y) ** 2 < (a.lr + 15) ** 2)
   }
 
   select(x: number, y: number, pixelSlack = 3) {

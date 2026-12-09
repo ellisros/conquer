@@ -8,16 +8,18 @@ export const B = {
   // population & troops
   POP_PER_PIXEL: 4,
   START_POP: 0.55,
+  /** starting disc radius in pixels (AI: ±2) */
+  START_RADIUS: 7,
   POP_GROWTH: 0.015,
   TROOP_SHARE: 0.25,
-  TROOP_REGEN: 0.009,
+  TROOP_REGEN: 0.02,
   POP_INCOME: 0.002,
   START_GOLD: 300,
 
   // pixel warfare: capture speed in pixels/second = RATE_COEF * troops^RATE_EXP
   RATE_COEF: 1.2,
   RATE_EXP: 0.55,
-  NEUTRAL_COST: 1.2,
+  NEUTRAL_COST: 0.5,
   ENEMY_COST: 1.8,
   /** troops lost per captured pixel scale with the defender's troop density */
   DENSITY_COST: 1.2,
@@ -82,13 +84,19 @@ export interface AiProfile {
   blunder: number
   idle: number
   hunt: number
-  /** share of free troops sent when attacking */
+  /** share of troops sent when attacking */
   commit: number
+  /** attack once troops reach this share of the cap */
+  trigger: number
+  /** least own/enemy troop ratio worth attacking */
+  minRatio: number
+  /** multiplier for ganging up on a runaway leader */
+  gang: number
 }
 
 export const AI: Record<Difficulty, AiProfile> = {
-  easy: { interval: 5, maxAttacks: 1, reserve: 0.4, incomeMul: 0.8, armyMul: 0.85, aggression: 0.5, blunder: 0.3, idle: 0.35, hunt: 1, commit: 0.4 },
-  normal: { interval: 3, maxAttacks: 2, reserve: 0.3, incomeMul: 1, armyMul: 1, aggression: 0.8, blunder: 0.12, idle: 0.12, hunt: 1, commit: 0.55 },
-  hard: { interval: 2, maxAttacks: 3, reserve: 0.2, incomeMul: 1.1, armyMul: 1.1, aggression: 1, blunder: 0.04, idle: 0, hunt: 1.2, commit: 0.7 },
-  expert: { interval: 1.2, maxAttacks: 4, reserve: 0.12, incomeMul: 1.25, armyMul: 1.2, aggression: 1.2, blunder: 0, idle: 0, hunt: 1.4, commit: 0.8 },
+  easy: { interval: 4, maxAttacks: 1, reserve: 0.4, incomeMul: 0.85, armyMul: 0.9, aggression: 0.5, blunder: 0.35, idle: 0.3, hunt: 0.8, commit: 0.35, trigger: 0.8, minRatio: 2, gang: 1 },
+  normal: { interval: 2.5, maxAttacks: 2, reserve: 0.3, incomeMul: 1, armyMul: 1, aggression: 0.8, blunder: 0.15, idle: 0.1, hunt: 1, commit: 0.45, trigger: 0.6, minRatio: 1.4, gang: 1.3 },
+  hard: { interval: 1.6, maxAttacks: 3, reserve: 0.2, incomeMul: 1.1, armyMul: 1.1, aggression: 1, blunder: 0.06, idle: 0, hunt: 1.25, commit: 0.55, trigger: 0.5, minRatio: 1.15, gang: 1.6 },
+  expert: { interval: 1, maxAttacks: 4, reserve: 0.12, incomeMul: 1.25, armyMul: 1.2, aggression: 1.2, blunder: 0, idle: 0, hunt: 1.5, commit: 0.6, trigger: 0.45, minRatio: 1, gang: 2 },
 }

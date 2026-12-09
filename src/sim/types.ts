@@ -98,12 +98,14 @@ export interface Attack {
   fy: number
   acc: number
   amphibious: boolean
-  /** last pixel taken, where the front currently is */
+  /** smoothed centre and spread of recent captures: where the front is, drawn as an area */
   lx: number
   ly: number
+  lr: number
   /* runtime only (rebuilt on load) */
   heap?: MinHeap
-  queued?: Set<number>
+  /** best key each queued pixel was pushed with */
+  queued?: Map<number, number>
   beach?: Set<number>
   reseedAt?: number
 }
@@ -122,6 +124,8 @@ export interface GameEvent {
 
 export type Fx =
   | { k: 'shot'; x0: number; y0: number; x1: number; y1: number; c: number }
+  /** trade ship docked: c = ship owner, p = partner (-1 none) */
+  | { k: 'gold'; x: number; y: number; n: number; c: number; p: number }
 
 export interface GameState {
   worldId: string
@@ -138,6 +142,8 @@ export interface GameState {
   buildings: Building[]
   /** runtime index: defence posts per empire */
   postsBy: Building[][]
+  /** runtime index: buildings by 16px grid cell */
+  bgrid?: Map<number, Building[]>
   rails: Rail[]
   ships: Ship[]
   events: GameEvent[]

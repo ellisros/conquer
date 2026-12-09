@@ -2,7 +2,7 @@ import type { World } from '../world/types'
 import { NAV_CELL } from '../world/types'
 import { B } from './balance'
 import { oceanCellNear } from './buildings'
-import { pushEvent } from './events'
+import { pushEvent, pushFx } from './events'
 import { astar, simplify } from './path'
 import { draw } from './rng'
 import type { Building, GameState, Ship } from './types'
@@ -83,6 +83,7 @@ export function stepTrade(s: GameState, w: World, dt: number) {
       s.empires[ship.owner].gold += reward
       if (foreign && s.empires[to!.owner].alive) s.empires[to!.owner].gold += Math.round(reward * B.TRADE_PARTNER_SHARE)
       pushEvent(s, 'trade', ship.owner, foreign ? to!.owner : -1, reward)
+      pushFx(s, { k: 'gold', x: Math.round(ship.x), y: Math.round(ship.y), n: reward, c: ship.owner, p: foreign ? to!.owner : -1 })
     } else place(ship)
   }
 }

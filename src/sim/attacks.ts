@@ -3,24 +3,37 @@ import { B, captureRate } from './balance'
 import { pushEvent } from './events'
 import { MinHeap } from './path'
 import { draw } from './rng'
-import { N8, inBounds, isCoastal, setOwner, touches } from './territory'
+import { N4, N8, inBounds, isCoastal, setOwner, touches } from './territory'
 import type { Attack, GameState } from './types'
 
 export type ActionResult = { ok: true } | { ok: false; reason: string }
 
 const targetVal = (a: Attack) => a.target + 1
 
+/**
+ * Frontier order = chamfer distance from the starting border (orthogonal 1, diagonal 1.41), a nudge
+ * for pixels already wrapped by our land (fills notches), a little noise, and an optional pull toward
+ * the clicked target. Fronts advance as clean, slightly organic waves instead of scattered pixels.
+ */
 function pushPixel(s: GameState, w: World, a: Attack, p: number, depth: number) {
-  if (a.queued!.has(p)) return
-  a.queued!.add(p)
-  let key = depth + draw(s) * 1.2
-  if (a.fx >= 0) key += B.FOCUS_PULL * Math.hypot((p % w.w) - a.fx, ((p / w.w) | 0) - a.fy)
+  const x = p % w.w, y = (p / w.w) | 0
+  const own = a.attacker + 1
+  let wrap = 0
+  for (const [dx, dy] of N4) {
+    const nx = x + dx, ny = y + dy
+    if (inBounds(w, nx, ny) && s.owner[ny * w.w + nx] === own) wrap++
+  }
+  let key = depth - wrap * 0.35 + draw(s) * 0.3
+  if (a.fx >= 0) key += B.FOCUS_PULL * Math.hypot(x - a.fx, y - a.fy)
+  const prev = a.queued!.get(p)
+  if (prev !== undefined && prev <= key + 0.05) return
+  a.queued!.set(p, key)
   a.heap!.push(key, p, depth)
 }
 
 /** (Re)builds the set of capturable pixels touching the attacker: land borders plus beachheads across water. */
 export function seedAttack(s: GameState, w: World, a: Attack) {
-  a.heap = new MinHeap(); a.queued = new Set(); a.beach = new Set()
+  a.heap = new MinHeap(); a.queued = new Map(); a.beach = new Set()
   const e = s.empires[a.attacker]
   const tv = targetVal(a)
   for (const p of e.edge) {
@@ -61,7 +74,7 @@ export function startAttack(s: GameState, w: World, attacker: number, target: nu
   if (troops < B.MIN_ATTACK) return { ok: false, reason: 'Not enough troops' }
 
   const existing = s.attacks.find((a) => a.attacker === attacker && a.target === target)
-  const a: Attack = existing ?? { id: s.nextId++, attacker, target, troops: 0, startTroops: 0, captured: 0, fx, fy, acc: 0, amphibious: false, lx: -1, ly: -1 }
+  const a: Attack = existing ?? { id: s.nextId++, attacker, target, troops: 0, startTroops: 0, captured: 0, fx, fy, acc: 0, amphibious: false, lx: -1, ly: -1, lr: 0 }
   if (existing) { a.fx = fx; a.fy = fy }
   seedAttack(s, w, a)
   if (!a.heap!.size) return { ok: false, reason: 'No border contact — build a port to land across water' }
@@ -103,7 +116,9 @@ function nextPixel(s: GameState, w: World, a: Attack): number {
   const tv = targetVal(a)
   for (let tries = 0; tries < 4; tries++) {
     while (a.heap!.size) {
+      const key = a.heap!.keys[0]
       const p = a.heap!.pop()
+      if (a.queued!.get(p) !== key) continue // superseded by a better push
       a.queued!.delete(p)
       if (s.owner[p] === tv && w.land[p] && (a.beach!.has(p) || touches(s, w, p, a.attacker + 1))) return p
     }
@@ -111,6 +126,15 @@ function nextPixel(s: GameState, w: World, a: Attack): number {
     seedAttack(s, w, a)
   }
   return -1
+}
+
+/** Running centre/spread of recent captures (window ~150 px), so the marker sits on the fighting area. */
+function track(a: Attack, x: number, y: number) {
+  if (a.lx < 0) { a.lx = x; a.ly = y; a.lr = 4; return }
+  const k = 1 / Math.min(150, a.captured + 1)
+  a.lx += (x - a.lx) * k
+  a.ly += (y - a.ly) * k
+  a.lr += (Math.hypot(x - a.lx, y - a.ly) - a.lr) * k
 }
 
 /** Advances one attack: captures pixels at a rate set by troop count, paying troops per pixel. */
@@ -135,13 +159,13 @@ function stepAttack(s: GameState, w: World, a: Attack, dt: number): boolean {
     a.troops -= cost
     setOwner(s, w, p, a.attacker + 1)
     a.captured++
-    a.lx = x; a.ly = y
+    track(a, x, y)
     const depth = a.heap!.popDepth
     for (const [dx, dy] of N8) {
       const nx = x + dx, ny = y + dy
       if (!inBounds(w, nx, ny)) continue
       const q = ny * w.w + nx
-      if (w.land[q] && s.owner[q] === targetVal(a)) pushPixel(s, w, a, q, depth + 1)
+      if (w.land[q] && s.owner[q] === targetVal(a)) pushPixel(s, w, a, q, depth + (dx && dy ? 1.41 : 1))
     }
   }
   return a.troops > 0

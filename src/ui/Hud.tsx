@@ -1,4 +1,4 @@
-import { Anchor, Building2, Coins, Crosshair, Factory, Locate, Menu, Pause, Play, Plus, Minus, Shield, Swords, Timer, Trash2, Undo2, Users, BarChart3, X } from 'lucide-react'
+import { Shuffle, Anchor, Building2, Coins, Crosshair, Factory, Locate, Menu, Pause, Play, Plus, Minus, Shield, Swords, Timer, Trash2, Undo2, Users, BarChart3, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { SPEEDS, type Game } from '../game/game'
 import { B, BUILDINGS } from '../sim/balance'
@@ -79,7 +79,7 @@ export function Leaderboard({ game }: { game: Game }) {
           <li key={e.id}>
             <button className={`flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-xs font-bold hover:bg-white/5 ${e.id === PLAYER_ID ? 'bg-white/5 text-gold' : ''}`}
               onClick={() => { const a = e.edge[0]; if (a !== undefined) game.select(a % world.w, (a / world.w) | 0) }}>
-              <Dot c={e.color} /><span className="min-w-0 flex-1 truncate">{e.name}</span><span className="tabular-nums text-mute">{pct(e.pixels / world.landCount)}</span>
+              <Dot c={e.color} /><span className="min-w-0 flex-1 truncate">{e === ranked[0] ? '👑 ' : ''}{e.name}</span><span className="tabular-nums text-mute">{pct(e.pixels / world.landCount)}</span>
             </button>
           </li>
         ))}
@@ -232,6 +232,35 @@ export function TroopBar({ game }: { game: Game }) {
   )
 }
 
+export function SpawnPanel({ game, onRandom }: { game: Game; onRandom: () => void }) {
+  const placed = game.player.pixels > 0
+  return (
+    <div className="panel pointer-events-auto pop-in mx-auto flex flex-col items-center gap-2 px-5 py-3 text-center">
+      <div className="text-lg font-black tracking-wide text-gold">CHOOSE YOUR STARTING LOCATION</div>
+      <p className="max-w-md text-xs text-mute">Click any free land. {game.state.empires.length - 1} rival countries are already on the map. Near the coast means ports early; near rivals means a fight early; open land means room to grow.</p>
+      <div className="flex gap-2">
+        <button className="btn" onClick={onRandom}><Shuffle size={14} /> Random spot</button>
+        <button className="btn btn-gold" disabled={!placed} onClick={() => game.begin()}><Play size={14} fill="currentColor" /> {placed ? 'Start (Enter)' : 'Pick a spot first'}</button>
+      </div>
+    </div>
+  )
+}
+
+export function Feed({ game }: { game: Game }) {
+  const now = game.state.time
+  const items = game.feed.filter((f) => now - f.t < 45)
+  if (!items.length) return null
+  return (
+    <ul className="flex w-60 flex-col gap-1">
+      {items.map((f) => (
+        <li key={f.id} className={`pop-in rounded-md bg-black/55 px-2.5 py-1 text-[0.7rem] font-bold ${f.tone === 'bad' ? 'text-red-300' : f.tone === 'good' ? 'text-green-200' : 'text-white/85'}`} style={{ opacity: 1 - Math.max(0, now - f.t - 30) / 15 }}>
+          {f.text}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function ToastView({ game }: { game: Game }) {
   const t = game.toast
   if (!t) return null
@@ -250,7 +279,7 @@ export function Tooltip({ game, tip }: { game: Game; tip: { x: number; y: number
   return (
     <div className="pointer-events-none fixed z-20 rounded-md border border-edge bg-[#201f23] px-3 py-2 text-xs shadow-xl" style={{ left: Math.min(tip.cx + 14, window.innerWidth - 200), top: tip.cy + 14 }}>
       <div className="flex items-center gap-2 font-black">{land && <Dot c={color} />}{label}{b && owner >= 0 ? <span className="text-mute">· {game.state.empires[owner].name}</span> : null}</div>
-      <div className="mt-0.5 font-bold text-mute">{owner === PLAYER_ID ? 'Your territory' : owner >= 0 ? (game.contested(x, y, owner) ? 'Contested' : 'Click for info · double-click to attack') : land ? 'Double-click to expand' : ''}</div>
+      <div className="mt-0.5 font-bold text-mute">{game.spawning ? (land && owner < 0 ? 'Click to start here' : '') : owner === PLAYER_ID ? 'Your territory' : owner >= 0 ? (game.contested(x, y, owner) ? 'Contested' : 'Click for info · double-click to attack') : land ? 'Double-click to expand' : ''}</div>
     </div>
   )
 }

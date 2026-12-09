@@ -24,6 +24,7 @@ export function HowTo({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="HOW TO PLAY" onClose={onClose} wide>
       <div className="flex flex-col gap-3 text-sm leading-relaxed">
+        <p><b className="text-gold">Start.</b> When the match loads, click any free land to place your country, then press Start. Dozens of rival countries begin as small discs around the world.</p>
         <p><b className="text-gold">Goal.</b> Control 40% of all land, or be the last country standing.</p>
         <p><b className="text-gold">The map.</b> Every pixel is a unit of land. Scroll to zoom down to single pixels, drag to pan. Click a tile to see who owns it.</p>
         <p><b className="text-gold">Attacking.</b> Click land that isn't yours, set the % of troops to send, and press Attack (or double-click it). Your troops capture pixels one at a time from the border. More troops means faster expansion, but with diminishing returns. Fronts can only advance across land touching your territory; to cross water, build a Port.</p>

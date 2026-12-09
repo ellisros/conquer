@@ -7,7 +7,7 @@ import { startAttack, retreat } from './attacks'
 import { B, captureRate } from './balance'
 import { canPlace, placeBuilding } from './buildings'
 import { deserialize, serialize } from './save'
-import { createGame } from './state'
+import { createGame, spawnPlayer } from './state'
 import { step } from './step'
 import { setOwner } from './territory'
 import type { GameState, MatchConfig } from './types'
@@ -194,7 +194,7 @@ describe('saves', () => {
     expect(Array.from(copy.owner)).toEqual(Array.from(s.owner))
     expect(copy.empires[0].pixels).toBe(s.empires[0].pixels)
     expect(copy.empires[0].edge.length).toBe(s.empires[0].edge.length)
-    expect(copy.buildings.length).toBe(1)
+    expect(copy.buildings.length).toBe(s.buildings.length)
     for (let i = 0; i < 20; i++) step(copy, world)
     expect(copy.empires[0].pixels).toBeGreaterThan(s.empires[0].pixels - 1)
   })
@@ -232,4 +232,31 @@ describe('AI', () => {
     expect(owned).toBeGreaterThan(startLand * 2)
     expect(s.buildings.length).toBeGreaterThan(13)
   }, 120000)
+})
+
+describe('spawning and growth shape', () => {
+  it('player picks a spot on a disc; expansion grows as a compact front, not scattered pixels', () => {
+    const world = flatWorld(400, 300)
+    const s = createGame(world, cfg({ startX: -1, startY: -1, aiCount: 3 }))
+    expect(s.empires[0].pixels).toBe(0)
+    expect(s.empires[0].name).toBe('You')
+    expect(spawnPlayer(s, world, 200, 150)).toBe(true)
+    const r = B.START_RADIUS + 1
+    expect(s.empires[0].pixels).toBeGreaterThan(Math.PI * r * r * 0.8)
+    s.empires[0].troops = 3000
+    startAttack(s, world, 0, -1, 3000)
+    for (let i = 0; i < 150; i++) step(s, world)
+    // Compactness: few unclaimed holes inside the player's bounding box near the centre.
+    const e = s.empires[0]
+    const cx = Math.round(e.sx / e.pixels), cy = Math.round(e.sy / e.pixels)
+    const rad = Math.sqrt(e.pixels / Math.PI) * 0.8
+    let inside = 0, holes = 0
+    for (let y = cy - rad; y <= cy + rad; y++) for (let x = cx - rad; x <= cx + rad; x++) {
+      if ((x - cx) ** 2 + (y - cy) ** 2 > rad * rad) continue
+      inside++
+      if (s.owner[Math.round(y) * world.w + Math.round(x)] !== 1) holes++
+    }
+    expect(e.pixels).toBeGreaterThan(1000)
+    expect(holes / inside).toBeLessThan(0.02)
+  })
 })

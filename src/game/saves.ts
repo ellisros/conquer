@@ -3,7 +3,7 @@ import type { GameState } from '../sim/types'
 import type { World } from '../world/types'
 
 const KEY = 'conquer.save.v2'
-const SETUP_KEY = 'conquer.setup.v2'
+const SETUP_KEY = 'conquer.setup.v3'
 
 export interface SaveFile {
   v: 2

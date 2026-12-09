@@ -3,7 +3,7 @@ import type { Game } from '../game/game'
 import { PixelView } from '../render/pixelView'
 import { BUILDINGS } from '../sim/balance'
 import { BUILDING_TYPES } from '../sim/types'
-import { Attacks, BuildBar, Controls, InfoPanel, Leaderboard, ToastView, Tooltip, TopBar, TroopBar } from './Hud'
+import { Attacks, BuildBar, Controls, Feed, InfoPanel, Leaderboard, SpawnPanel, ToastView, Tooltip, TopBar, TroopBar } from './Hud'
 import { EndModal, PauseMenu, StatsModal } from './Modals'
 
 export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: () => void; onRematch: () => void }) {
@@ -41,6 +41,7 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
         setTip(x >= 0 && !game.placing ? { x, y, cx, cy } : null)
       },
       onClick: (x, y, _cx, _cy, button) => {
+        if (game.spawning) { if (button === 0 && x >= 0) game.spawnAt(x, y); return }
         if (game.paused) return
         if (game.placing) {
           if (button !== 0 && x < 0) return
@@ -51,11 +52,11 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
         game.select(x, y, Math.max(2, 9 / view.view.k))
       },
       onDoubleClick: (x, y) => {
-        if (x < 0 || game.paused || game.placing || !game.player.alive) return
+        if (x < 0 || game.spawning || game.paused || game.placing || !game.player.alive) return
         if (game.ownerAt(x, y) !== 0) game.attackAt(x, y)
       },
     }
-    find()
+    if (game.spawning) view.resetView(); else find()
     if (import.meta.env.DEV) Object.assign(window, { __game: game, __view: view })
 
     let last = performance.now()
@@ -69,6 +70,7 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
       if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement && e.target.type === 'text') return
       const k = e.key.toLowerCase()
       const bt = BUILDING_TYPES.find((t) => BUILDINGS[t].key.toLowerCase() === k)
+      if (game.spawning) { if (e.key === 'Enter') game.begin(); return }
       if (bt && !e.ctrlKey && !e.metaKey) { game.startPlacing(bt); return }
       if (e.code === 'Space') { e.preventDefault(); game.setPaused(!game.paused) }
       else if (e.key >= '1' && e.key <= '4') game.setSpeed([1, 2, 4, 8][+e.key - 1])
@@ -100,8 +102,16 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
           <TopBar game={game} />
           <Controls game={game} onStats={() => setStatsOpen(true)} onMenu={() => openMenu(true)} onFind={find} onZoom={(f) => viewRef.current?.zoomBy(f)} />
         </div>
+        {game.spawning && <SpawnPanel game={game} onRandom={() => {
+          const w = game.world
+          for (let i = 0; i < 400; i++) {
+            const m = w.masses[Math.floor(Math.random() * Math.min(6, w.masses.length))]
+            const p = m.samples[Math.floor(Math.random() * m.samples.length)]
+            if (!game.state.owner[p] && game.spawnAt(p % w.w, (p / w.w) | 0)) { viewRef.current?.focus(p % w.w, (p / w.w) | 0); break }
+          }
+        }} />}
         <div className="flex min-h-0 flex-1 items-start justify-between gap-3">
-          <Attacks game={game} />
+          <div className="flex flex-col gap-3"><Attacks game={game} /><Feed game={game} /></div>
           <div className="ml-auto flex flex-col items-end gap-3">
             <Leaderboard game={game} />
             <InfoPanel game={game} />
@@ -110,10 +120,10 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
         <div className="flex flex-col items-center gap-2">
           <ToastView game={game} />
           {game.placing && <div className="panel px-3 py-1.5 text-xs font-bold text-gold">Click your land to place a {BUILDINGS[game.placing.type].name} · Esc to cancel</div>}
-          <div className="flex flex-wrap items-end justify-center gap-2">
+          {!game.spawning && <div className="flex flex-wrap items-end justify-center gap-2">
             <TroopBar game={game} />
             <BuildBar game={game} />
-          </div>
+          </div>}
         </div>
       </div>
       <Tooltip game={game} tip={game.paused ? null : tip} />

@@ -4,14 +4,14 @@ import { AI, B, type AiProfile } from './balance'
 import { canPlace, costFor, placeBuilding } from './buildings'
 import { draw } from './rng'
 import { N8, inBounds } from './territory'
-import type { BuildingType, Empire, GameState } from './types'
+import type { Attack, BuildingType, Empire, GameState } from './types'
 
 interface Contact { count: number; fx: number; fy: number }
 
 /** Which targets (-1 = unclaimed land) does this empire border, and where? */
 function contacts(s: GameState, w: World, e: Empire): Map<number, Contact> {
   const out = new Map<number, Contact>()
-  const stride = Math.max(1, Math.floor(e.edge.length / 4000))
+  const stride = Math.max(1, Math.floor(e.edge.length / 3000))
   for (let i = Math.floor(draw(s) * stride); i < e.edge.length; i += stride) {
     const p = e.edge[i]
     const x = p % w.w, y = (p / w.w) | 0
@@ -23,12 +23,23 @@ function contacts(s: GameState, w: World, e: Empire): Map<number, Contact> {
       const t = s.owner[q] - 1
       if (t === e.id) continue
       const c = out.get(t) ?? { count: 0, fx: nx, fy: ny }
-      c.count++
-      if (draw(s) < 1 / c.count) { c.fx = nx; c.fy = ny }
+      c.count += stride
       out.set(t, c)
+      break
     }
   }
   return out
+}
+
+/** A spot of our own land walking from `from` toward our centre (posts go behind the threatened border). */
+function spotToward(s: GameState, w: World, e: Empire, type: BuildingType, fx: number, fy: number, back: number): [number, number] | null {
+  const cx = e.sx / e.pixels, cy = e.sy / e.pixels
+  const d = Math.hypot(cx - fx, cy - fy) || 1
+  for (let t = back; t < d; t += 3) {
+    const x = Math.round(fx + ((cx - fx) / d) * t), y = Math.round(fy + ((cy - fy) / d) * t)
+    if (canPlace(s, w, e.id, type, x, y).ok) return [x, y]
+  }
+  return null
 }
 
 function findSpot(s: GameState, w: World, e: Empire, type: BuildingType): [number, number] | null {
@@ -38,75 +49,93 @@ function findSpot(s: GameState, w: World, e: Empire, type: BuildingType): [numbe
     const p = e.edge[Math.floor(draw(s) * e.edge.length)]
     let x = p % w.w, y = (p / w.w) | 0
     if (type === 'city' || type === 'factory') {
-      const t = 0.1 + draw(s) * 0.4
+      // Inland, spread around the country rather than piled on the capital.
+      const t = 0.25 + draw(s) * 0.45
       x = Math.round(x + (cx - x) * t); y = Math.round(y + (cy - y) * t)
-    } else if (type === 'post') {
-      // Only worth building where an enemy is within reach.
-      let enemy = false
-      for (const [dx, dy] of N8) {
-        const nx = x + dx * 12, ny = y + dy * 12
-        if (inBounds(w, nx, ny) && s.owner[ny * w.w + nx] && s.owner[ny * w.w + nx] !== e.id + 1) { enemy = true; break }
-      }
-      if (!enemy) continue
     }
     if (canPlace(s, w, e.id, type, x, y).ok) return [x, y]
   }
   return null
 }
 
-function spend(s: GameState, w: World, e: Empire, p: AiProfile, bordersEnemy: boolean, landContact: boolean) {
-  const underAttack = s.attacks.some((a) => a.target === e.id)
-  for (let n = 0; n < 2; n++) {
+function spend(s: GameState, w: World, e: Empire, p: AiProfile, landContact: boolean, threat: Attack | null) {
+  for (let n = 0; n < 3; n++) {
     const want: [BuildingType, number][] = [
-      ['city', e.pop > e.maxPop * 0.8 ? 3 : 1.2],
-      ['factory', e.counts.factory < e.counts.city ? 1.6 : 0.6],
-      ['port', e.counts.port < 1 + e.pixels / 8000 ? (landContact ? 1.1 : 4) : 0.3],
-      ['post', underAttack ? 3 : bordersEnemy ? 0.7 : 0],
+      ['city', e.pop > e.maxPop * 0.75 ? 3 : 0.8],
+      ['factory', e.counts.factory <= e.counts.city / 2 ? 1.8 : 0.5],
+      ['port', !landContact && e.counts.port === 0 ? 6 : e.counts.port < 1 + e.pixels / 15000 ? 1.2 : 0.2],
+      ['post', threat && threat.troops > e.troops * 0.3 ? 4 : 0],
     ]
     want.sort((a, b) => b[1] * (1 + draw(s) * p.blunder * 2) - a[1] * (1 + draw(s) * p.blunder * 2))
     let bought = false
     for (const [type, desire] of want) {
-      if (desire <= 0 || e.gold < costFor(s, e.id, type)) continue
-      const spot = findSpot(s, w, e, type)
+      if (desire <= 0.3 || e.gold < costFor(s, e.id, type)) continue
+      const spot = type === 'post' && threat ? spotToward(s, w, e, type, threat.lx, threat.ly, 12) : findSpot(s, w, e, type)
       if (spot && placeBuilding(s, w, e.id, type, spot[0], spot[1]).ok) { bought = true; break }
     }
     if (!bought) break
   }
 }
 
-function attack(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<number, Contact>) {
-  if (s.time < B.AI_GRACE) return
-  const mine = s.attacks.filter((a) => a.attacker === e.id)
-  if (mine.length >= p.maxAttacks || draw(s) < p.idle) return
-  const available = e.troops * (1 - p.reserve)
-  if (available < 80) return
+function leaderOf(s: GameState): Empire {
+  return s.empires.reduce((a, e) => (e.alive && e.pixels > a.pixels ? e : a), s.empires[0])
+}
 
-  const myDensity = e.troops / Math.max(1, e.pixels)
+function attack(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<number, Contact>, threat: Attack | null) {
+  const mine = s.attacks.filter((a) => a.attacker === e.id)
+  const ready = e.troops / Math.max(1, e.troopCap)
+  if (draw(s) < p.idle || ready < p.trigger) return
+
+  // Hit back at whoever is attacking us if we can win; otherwise keep troops home to absorb it.
+  if (threat && s.time >= B.AI_GRACE) {
+    const foe = s.empires[threat.attacker]
+    const c = found.get(threat.attacker)
+    if (c && e.troops > foe.troops * 1.1) {
+      startAttack(s, w, e.id, foe.id, e.troops * p.commit, foe.sx / foe.pixels, foe.sy / foe.pixels)
+      return
+    }
+    if (threat.troops > e.troops * 0.5) return
+  }
+
+  const leader = leaderOf(s)
+  const free = [...found.keys()].some((t) => t < 0)
   let best = -2, bestScore = 0
   for (const [t, c] of found) {
-    if (mine.some((a) => a.target === t)) continue
+    const ongoing = mine.find((a) => a.target === t)
     let score: number
-    if (t < 0) score = c.count ** 0.5 * (e.pixels < 4000 ? 1.5 : 1)
-    else {
+    if (t < 0) {
+      // Land grab first: unclaimed land is cheap population.
+      score = 3 * Math.sqrt(c.count) * (ongoing && ongoing.troops > e.troops * 0.3 ? 0.3 : 1)
+    } else {
+      if (s.time < B.AI_GRACE) continue
       const d = s.empires[t]
       if (!d.alive) continue
-      const ratio = myDensity / Math.max(0.05, d.troops / Math.max(1, d.pixels))
-      if (ratio < 0.6) continue
-      score = c.count ** 0.5 * (1 + 0.5 * p.aggression) * Math.min(2, ratio)
+      const ratio = e.troops / Math.max(10, d.troops)
+      // Troops sitting at the cap stop regenerating: a full army attacks even an even match.
+      if (ratio < p.minRatio && !(ready > 0.92 && ratio > 0.7)) continue
+      const cost = B.ENEMY_COST + (d.troops / Math.max(1, d.pixels)) * B.DENSITY_COST
+      const gain = (e.troops * p.commit) / cost
+      score = Math.sqrt(c.count) * Math.min(4, ratio) * p.aggression * Math.min(3, gain / Math.max(50, e.pixels * 0.05))
+      if (free) score *= 0.35 // rather grab free land than fight
       if (d.isPlayer) score *= p.hunt
-      if (t === e.hitBy && s.time - e.hitAt < 90) score *= 1.4
-      if (d.pixels < 600) score *= 1.4
+      if (t === e.hitBy && s.time - e.hitAt < 120) score *= 1.6
+      if (d.pixels < e.pixels * 0.3) score *= 1.5 // finish off the weak
+      if (d === leader && d.pixels / w.landCount > 0.12) score *= p.gang
+      if (ongoing) score *= 0.6
     }
     score *= 1 + (draw(s) - 0.5) * 2 * p.blunder
     if (score > bestScore) { bestScore = score; best = t }
   }
+  const send = e.troops * p.commit
   if (best === -2) {
-    // Nothing on foot: try a landing from our ports.
-    if (e.counts.port > 0) startAttack(s, w, e.id, -1, available * p.commit)
+    // Nothing reachable on foot: land from our ports.
+    if (e.counts.port > 0) startAttack(s, w, e.id, -1, send * 0.6)
     return
   }
-  const c = found.get(best)!
-  startAttack(s, w, e.id, best, available * p.commit * (best < 0 ? 0.8 : 1), c.fx, c.fy)
+  if (best < 0) { startAttack(s, w, e.id, -1, send * 0.75); return }
+  if (mine.length >= p.maxAttacks && !mine.some((a) => a.target === best)) return
+  const d = s.empires[best]
+  startAttack(s, w, e.id, best, send, d.sx / d.pixels, d.sy / d.pixels)
 }
 
 export function aiThink(s: GameState, w: World, id: number) {
@@ -114,8 +143,7 @@ export function aiThink(s: GameState, w: World, id: number) {
   const p = AI[s.config.difficulty]
   if (!e.pixels) return
   const found = contacts(s, w, e)
-  const landContact = found.size > 0
-  const bordersEnemy = [...found.keys()].some((t) => t >= 0)
-  spend(s, w, e, p, bordersEnemy, landContact)
-  attack(s, w, e, p, found)
+  const threat = s.attacks.filter((a) => a.target === id && a.lx >= 0).sort((a, b) => b.troops - a.troops)[0] ?? null
+  spend(s, w, e, p, found.size > 0, threat)
+  attack(s, w, e, p, found, threat)
 }

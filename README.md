@@ -18,8 +18,9 @@ npm run maps       # regenerate src/data/worlds/*.json from Natural Earth
 
 ## How to play
 
-- **Map:** wheel/pinch to zoom down to single pixels, drag to pan. Click a tile for owner info, click a building for its panel. Countries are fictional and generated each match; most land starts unclaimed.
-- **Attack:** pick unclaimed land or an enemy tile, set the *Send %* slider and press **Attack** (or double-click). Troops capture pixels one by one outward from your border, recolouring them as they go. Speed scales with troops but with diminishing returns: roughly 100 troops is slow, 1,000 is noticeably faster, 10,000 is very fast but never instant. Capturing costs troops, enemy land costs more, and you can only advance through land that touches your territory. Several fronts can run at once; retreat from the Fronts panel.
+- **Start:** after setup the match opens in a spawn phase: click any free land to place your starting disc (click again to move it), then press Start. Up to 200 AI countries begin as small pixel discs spread over every continent.
+- **Map:** wheel/pinch to zoom down to single pixels, drag to pan. Click a tile for owner info, click a building for its panel. AI countries are fictional and generated each match; yours is called **You**. Most land starts unclaimed.
+- **Attack:** pick unclaimed land or an enemy tile, set the *Send %* slider and press **Attack** (or double-click). Troops capture pixels one by one outward from your border in a clean wave, recolouring them as they go; each front is marked by a shaded area. Speed scales with troops but with diminishing returns: roughly 100 troops is slow, 1,000 is noticeably faster, 10,000 is very fast but never instant. Capturing costs troops, enemy land costs more, and you can only advance through land that touches your territory. Several fronts can run at once; retreat from the Fronts panel.
 - **Economy:** population grows toward a cap set by your land and cities, and produces troops and gold.
 - **Buildings** (bottom bar or `C` `F` `P` `D`, then click your land; `Esc` cancels):
   - **City:** raises max population.

@@ -2,10 +2,12 @@ import type { World } from '../world/types'
 import { AI, B } from './balance'
 import { placeBuilding, reindexBuildings } from './buildings'
 import { draw } from './rng'
-import { N8, inBounds, setOwner } from './territory'
+import { N4, inBounds, setOwner } from './territory'
 import type { Empire, GameState, MatchConfig } from './types'
 
 export const PLAYER_ID = 0
+/** owner is a Uint8Array (empire id + 1), so 254 empires at most; 200 keeps headroom */
+export const MAX_AI = 200
 export const PLAYER_COLOR = '#28e0c4'
 
 const hex = (n: number) => Math.round(n * 255).toString(16).padStart(2, '0')
@@ -29,7 +31,7 @@ function makeName(s: GameState, used: Set<string>): string {
 }
 
 export function maxAi(world: World): number {
-  return Math.max(1, Math.min(40, Math.floor(world.landCount / 12000)))
+  return Math.max(1, Math.min(MAX_AI, Math.floor(world.landCount / 3000)))
 }
 
 /** Nearest land pixel to a point, searching outward. */
@@ -45,24 +47,21 @@ export function nearestLand(world: World, x: number, y: number): number {
   return -1
 }
 
-/** Eden-style blob growth over free land. */
-function growBlob(s: GameState, w: World, empire: number, seed: number, size: number) {
-  const frontier = [seed]
+/** Claims a pixelated disc of free land around a seed (only land connected to the seed). */
+function claimDisc(s: GameState, w: World, empire: number, seed: number, r: number) {
+  const cx = seed % w.w, cy = (seed / w.w) | 0
+  const stack = [seed]
   const seen = new Set([seed])
-  let n = 0
-  while (frontier.length && n < size) {
-    const k = Math.floor(draw(s) * frontier.length)
-    const p = frontier[k]
-    frontier[k] = frontier[frontier.length - 1]; frontier.pop()
+  while (stack.length) {
+    const p = stack.pop()!
     if (s.owner[p]) continue
     setOwner(s, w, p, empire + 1)
-    n++
     const x = p % w.w, y = (p / w.w) | 0
-    for (const [dx, dy] of N8) {
+    for (const [dx, dy] of N4) {
       const nx = x + dx, ny = y + dy
-      if (!inBounds(w, nx, ny)) continue
+      if (!inBounds(w, nx, ny) || (nx - cx) ** 2 + (ny - cy) ** 2 > r * r + r) continue
       const q = ny * w.w + nx
-      if (w.land[q] && !s.owner[q] && !seen.has(q)) { seen.add(q); frontier.push(q) }
+      if (w.land[q] && !s.owner[q] && !seen.has(q)) { seen.add(q); stack.push(q) }
     }
   }
 }
@@ -78,6 +77,7 @@ function pickStarts(s: GameState, w: World, taken: number[], count: number): num
     for (const q of seeds) d = Math.min(d, Math.hypot((p % w.w) - (q % w.w), ((p / w.w) | 0) - ((q / w.w) | 0)))
     return d
   }
+  const spacing = Math.max(14, Math.min(45, Math.sqrt(w.landCount / (count + 1)) * 0.45))
   const out: number[] = []
   for (let i = 0; i < count; i++) {
     const weights = masses.map((m) => m.size ** 0.8 / (1 + (perMass.get(m.id) ?? 0)) ** 1.5)
@@ -91,8 +91,8 @@ function pickStarts(s: GameState, w: World, taken: number[], count: number): num
       const p = m.samples[Math.floor(draw(s) * m.samples.length)]
       if (s.owner[p]) continue
       const d = minDist(p)
-      if (d < 45) continue
-      const score = near ? -Math.abs(d - 110) : d
+      if (d < spacing) continue
+      const score = near ? -Math.abs(d - spacing * 2) : d
       if (best < 0 || score > bd) { best = p; bd = score }
     }
     if (best < 0) { i--; masses.splice(mi, 1); if (!masses.length) break; continue }
@@ -105,6 +105,34 @@ function pickStarts(s: GameState, w: World, taken: number[], count: number): num
   return out
 }
 
+function initEconomy(s: GameState, e: Empire, luck: number) {
+  e.maxPop = e.pixels * B.POP_PER_PIXEL + B.CITY_POP
+  e.pop = e.maxPop * B.START_POP * luck
+  e.troopCap = e.pop * B.TROOP_SHARE * e.armyMul
+  e.troops = Math.max(150, e.troopCap * 0.7 * luck)
+  e.gold = B.START_GOLD * luck * (e.isPlayer ? 1 : 0.8 + draw(s) * 0.5)
+}
+
+/** Places (or moves) the player's starting disc and capital. Only allowed before the match clock starts. */
+export function spawnPlayer(s: GameState, w: World, x: number, y: number): boolean {
+  if (s.time > 0 || !inBounds(w, x, y)) return false
+  const p = y * w.w + x
+  if (!w.land[p] || s.owner[p]) return false
+  const e = s.empires[PLAYER_ID]
+  if (e.pixels) for (let i = 0; i < s.owner.length; i++) if (s.owner[i] === PLAYER_ID + 1) setOwner(s, w, i, 0)
+  s.buildings = s.buildings.filter((b) => b.owner !== PLAYER_ID)
+  s.rails = s.rails.filter((r) => r.owner !== PLAYER_ID)
+  reindexBuildings(s)
+  claimDisc(s, w, PLAYER_ID, p, B.START_RADIUS + 1)
+  placeBuilding(s, w, PLAYER_ID, 'city', x, y, true)
+  e.alive = true
+  initEconomy(s, e, 1)
+  s.config = { ...s.config, startX: x, startY: y }
+  return true
+}
+
+export const needsSpawn = (s: GameState) => s.time === 0 && s.empires[PLAYER_ID].pixels === 0
+
 export function createGame(world: World, config: MatchConfig): GameState {
   const n = world.w * world.h
   const s: GameState = {
@@ -113,35 +141,32 @@ export function createGame(world: World, config: MatchConfig): GameState {
     empires: [], attacks: [], buildings: [], postsBy: [], rails: [], ships: [], events: [], fx: [], changed: [], fullRepaint: true,
     over: false, winner: -1,
   }
-  const start = nearestLand(world, config.startX, config.startY)
-  const count = Math.max(1, Math.min(config.aiCount, 60))
+  // startX < 0: the player picks a spot on the map before the clock starts (see spawnPlayer).
+  const start = config.startX >= 0 ? nearestLand(world, config.startX, config.startY) : -1
+  const count = Math.max(1, Math.min(config.aiCount, MAX_AI))
   const used = new Set<string>()
-  const starts = [start, ...pickStarts(s, world, [start], count)]
+  const starts = [start, ...pickStarts(s, world, start >= 0 ? [start] : [], count)]
   const prof = config.difficulty
   starts.forEach((p, i) => {
     const player = i === 0
     const hue = (200 + ((i * 137.508) % 360) * (230 / 360)) % 360
     const e: Empire = {
-      id: i, name: player ? config.playerName || makeName(s, used) : makeName(s, used),
+      id: i, name: player ? 'You' : makeName(s, used),
       color: player ? PLAYER_COLOR : hslToHex(hue, 0.68, 0.56),
       isPlayer: player, alive: true, gold: 0, troops: 0, pop: 0, maxPop: 0, troopCap: 0, income: 0, railBoost: 0,
       pixels: 0, sx: 0, sy: 0, edge: [], incomeMul: 1, armyMul: 1, thinkAt: Infinity, hitBy: -1, hitAt: -1e9,
       counts: { city: 0, factory: 0, port: 0, post: 0 },
     }
     s.empires.push(e)
-    const size = player ? 900 : Math.round(450 + draw(s) * 900)
-    const luck = player ? 1 : 0.75 + draw(s) * 0.6
-    growBlob(s, world, i, p, size)
-    placeBuilding(s, world, i, 'city', p % world.w, (p / world.w) | 0, true)
     if (!player) {
       e.incomeMul = AI[prof].incomeMul; e.armyMul = AI[prof].armyMul
-      e.thinkAt = 1 + draw(s) * AI[prof].interval
+      e.thinkAt = 0.5 + draw(s) * AI[prof].interval
     }
-    e.maxPop = e.pixels * B.POP_PER_PIXEL + B.CITY_POP
-    e.pop = e.maxPop * B.START_POP * luck
-    e.troopCap = e.pop * B.TROOP_SHARE * e.armyMul
-    e.troops = Math.max(120, e.troopCap * 0.6 * luck)
-    e.gold = B.START_GOLD * luck * (player ? 1 : 0.8 + draw(s) * 0.5)
+    if (p < 0) return
+    const luck = player ? 1 : 0.75 + draw(s) * 0.6
+    claimDisc(s, world, i, p, player ? B.START_RADIUS + 1 : B.START_RADIUS - 2 + Math.floor(draw(s) * 4))
+    placeBuilding(s, world, i, 'city', p % world.w, (p / world.w) | 0, true)
+    initEconomy(s, e, luck)
   })
   reindexBuildings(s)
   return s

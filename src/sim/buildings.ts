@@ -8,7 +8,27 @@ import { draw } from './rng'
 import { N8, inBounds, isCoastal, setOwner } from './territory'
 import { BUILDING_TYPES, type Building, type BuildingType, type GameState } from './types'
 
+const G = 16
+const gkey = (x: number, y: number) => ((y / G) | 0) * 4096 + ((x / G) | 0)
+
+/** Buildings within r (≤ G) of a point, via the grid index. */
+function near(s: GameState, x: number, y: number, r: number): Building[] {
+  const out: Building[] = []
+  const y1 = Math.floor((y + r) / G), x1 = Math.floor((x + r) / G)
+  for (let gy = Math.floor((y - r) / G); gy <= y1; gy++) for (let gx = Math.floor((x - r) / G); gx <= x1; gx++) {
+    const cell = s.bgrid?.get(gy * 4096 + gx)
+    if (cell) for (const b of cell) if ((b.x - x) ** 2 + (b.y - y) ** 2 <= r * r) out.push(b)
+  }
+  return out
+}
+
 export function reindexBuildings(s: GameState) {
+  s.bgrid = new Map()
+  for (const b of s.buildings) {
+    const k = gkey(b.x, b.y)
+    const cell = s.bgrid.get(k)
+    if (cell) cell.push(b); else s.bgrid.set(k, [b])
+  }
   s.postsBy = s.empires.map(() => [])
   for (const e of s.empires) e.counts = { city: 0, factory: 0, port: 0, post: 0 }
   for (const b of s.buildings) {
@@ -35,7 +55,7 @@ export function oceanCellNear(w: World, x: number, y: number, radius = 3): numbe
 export function canPlace(s: GameState, w: World, empire: number, type: BuildingType, x: number, y: number): ActionResult {
   if (!inBounds(w, x, y) || !w.land[y * w.w + x]) return { ok: false, reason: 'Must be placed on land' }
   if (s.owner[y * w.w + x] !== empire + 1) return { ok: false, reason: 'Must be placed on your territory' }
-  for (const b of s.buildings) if ((b.x - x) ** 2 + (b.y - y) ** 2 < B.MIN_SPACING ** 2) return { ok: false, reason: 'Too close to another building' }
+  if (near(s, x, y, B.MIN_SPACING - 0.01).length) return { ok: false, reason: 'Too close to another building' }
   if (type === 'port' && (!isCoastal(w, x, y) || oceanCellNear(w, x, y) < 0)) return { ok: false, reason: 'Ports need an ocean coast' }
   return { ok: true }
 }
@@ -77,7 +97,7 @@ export function removeBuilding(s: GameState, id: number) {
 
 export function buildingAt(s: GameState, x: number, y: number, slack = 3): Building | null {
   let best: Building | null = null, bd = slack * slack
-  for (const b of s.buildings) {
+  for (const b of near(s, x, y, Math.min(G, slack))) {
     const d = (b.x - x) ** 2 + (b.y - y) ** 2
     if (d <= bd) { bd = d; best = b }
   }

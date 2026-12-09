@@ -73,6 +73,8 @@ export class PixelView {
   private seeded = false
   private anchors = new Map<number, { x: number; y: number; t: number }>()
   private pendingPaint = false
+  private fronts = new Map<number, { x: number; y: number; r: number }>()
+  private floaters: { x: number; y: number; t0: number; text: string; color: string }[] = []
 
   constructor(private canvas: HTMLCanvasElement, scene: Scene) {
     this.scene = scene
@@ -359,6 +361,7 @@ export class PixelView {
     if (!st) return
     for (const f of st.fx) {
       if (f.k === 'shot' && this.shots.length < 160) this.shots.push({ x0: f.x0, y0: f.y0, x1: f.x1, y1: f.y1, t0: now, color: st.empires[f.c].color })
+      else if (f.k === 'gold' && (f.c === this.scene.playerId || f.p === this.scene.playerId) && this.floaters.length < 40) this.floaters.push({ x: f.x, y: f.y, t0: now, text: `+${f.n} gold`, color: '#f2c14e' })
     }
     st.fx.length = 0
   }
@@ -391,6 +394,7 @@ export class PixelView {
     this.drawLabels(state, now)
     this.drawAttacks(state, now)
     this.drawVfx(now)
+    this.drawFloaters(now)
     this.drawGhost()
     this.drawFocus(now)
   }
@@ -503,8 +507,8 @@ export class PixelView {
   private drawBuildings(st: GameState, now: number) {
     const { ctx, view } = this
     const k = view.k
-    const icons = k >= 1.1
-    const sz = Math.max(11, Math.min(30, k * 7))
+    const icons = k >= 1.4
+    const sz = Math.max(9, Math.min(18, k * 3.2))
     for (const b of st.buildings) {
       const x = view.x + (b.x + 0.5) * k, y = view.y + (b.y + 0.5) * k
       if (x < -40 || y < -40 || x > this.cw + 40 || y > this.ch + 40) continue
@@ -514,8 +518,8 @@ export class PixelView {
       if (seen === undefined) { seen = now; this.seenBuildings.set(b.id, now) }
       const age = (now - seen) / 1000
       if (!icons) {
-        if (k < 0.55 && !mine && b.type !== 'city') continue
-        const d = b.type === 'city' ? 4 : 3
+        if (k < 0.9 && !mine) continue
+        const d = b.type === 'city' ? 3 : 2
         ctx.fillStyle = '#fff'; ctx.strokeStyle = e.color; ctx.lineWidth = 1.5
         ctx.fillRect(x - d / 2, y - d / 2, d, d); ctx.strokeRect(x - d / 2 - 0.5, y - d / 2 - 0.5, d + 1, d + 1)
         continue
@@ -565,7 +569,7 @@ export class PixelView {
     const g = this.scene.placing
     if (!g || g.x < 0) return
     const { view } = this
-    const sz = Math.max(14, Math.min(30, view.k * 7))
+    const sz = Math.max(12, Math.min(18, view.k * 3.2))
     const x = view.x + (g.x + 0.5) * view.k, y = view.y + (g.y + 0.5) * view.k
     this.icon(g.type, x, y, sz, g.ok ? '#6bff9a' : '#ff6b6b', 0.85)
   }
@@ -612,38 +616,64 @@ export class PixelView {
       ctx.strokeText(e.name.toUpperCase(), x, y); ctx.fillText(e.name.toUpperCase(), x, y)
       if (size >= 12) {
         ctx.font = `700 ${size * 0.6}px ${FONT}`
-        const sub = you ? `YOU · ${fmt(e.troops)}` : fmt(e.troops)
+        const sub = fmt(e.troops)
         ctx.strokeText(sub, x, y + size * 0.85); ctx.fillStyle = you ? '#ffe08a' : '#ffd0a0'; ctx.fillText(sub, x, y + size * 0.85)
       }
     }
     ctx.globalAlpha = 1
   }
 
+  /** Each front drawn as a soft area at the smoothed centre of recent captures (eased, so it glides). */
   private drawAttacks(st: GameState, now: number) {
     const { ctx, view } = this
-    const phase = (now % 1000) / 1000
+    const phase = (now % 1400) / 1400
+    const live = new Set<number>()
     for (const a of st.attacks) {
       if (a.lx < 0) continue
+      live.add(a.id)
+      let m = this.fronts.get(a.id)
+      if (!m) { m = { x: a.lx, y: a.ly, r: a.lr }; this.fronts.set(a.id, m) }
+      m.x += (a.lx - m.x) * 0.06; m.y += (a.ly - m.y) * 0.06; m.r += (a.lr - m.r) * 0.06
       const mine = a.attacker === this.scene.playerId
       const incoming = a.target === this.scene.playerId
-      if (view.k < 0.8 && !mine && !incoming) continue
-      const x = view.x + (a.lx + 0.5) * view.k, y = view.y + (a.ly + 0.5) * view.k
-      if (x < -50 || y < -50 || x > this.cw + 50 || y > this.ch + 50) continue
-      const col = st.empires[a.attacker].color
+      if (view.k < 1 && !mine && !incoming) continue
+      const x = view.x + (m.x + 0.5) * view.k, y = view.y + (m.y + 0.5) * view.k
+      const r = Math.max(10, Math.min(160, (m.r + 4) * view.k))
+      if (x < -r - 60 || y < -r - 60 || x > this.cw + r + 60 || y > this.ch + r + 60) continue
+      const col = incoming ? '#ff5a5f' : st.empires[a.attacker].color
       ctx.save()
-      ctx.strokeStyle = incoming ? '#ff5a5f' : col
-      ctx.globalAlpha = 1 - phase
-      ctx.lineWidth = mine || incoming ? 3 : 2
-      ctx.beginPath(); ctx.arc(x, y, 5 + phase * (mine || incoming ? 26 : 16), 0, Math.PI * 2); ctx.stroke()
+      ctx.globalAlpha = mine || incoming ? 0.16 : 0.08
+      ctx.fillStyle = col
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = mine || incoming ? 0.75 : 0.35
+      ctx.strokeStyle = col
+      ctx.lineWidth = 2
+      ctx.setLineDash([6, 5]); ctx.lineDashOffset = -phase * 22
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([])
       ctx.globalAlpha = 1
-      if (mine || incoming || view.k > 1.5) {
+      if (mine || incoming) {
         ctx.font = `800 11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-        const txt = `⚔ ${fmt(a.troops)}`
+        const txt = `${incoming ? '⚠' : '⚔'} ${fmt(a.troops)}`
         ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,12,20,0.9)'
-        ctx.strokeText(txt, x, y - 16); ctx.fillStyle = incoming ? '#ff9a9d' : '#fff'; ctx.fillText(txt, x, y - 16)
+        ctx.strokeText(txt, x, y - r - 8); ctx.fillStyle = incoming ? '#ff9a9d' : '#fff'; ctx.fillText(txt, x, y - r - 8)
       }
       ctx.restore()
     }
+    for (const id of this.fronts.keys()) if (!live.has(id)) this.fronts.delete(id)
+  }
+
+  private drawFloaters(now: number) {
+    const { ctx, view } = this
+    this.floaters = this.floaters.filter((f) => now - f.t0 < 1600)
+    ctx.font = `800 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineWidth = 3
+    for (const f of this.floaters) {
+      const t = (now - f.t0) / 1600
+      const x = view.x + (f.x + 0.5) * view.k, y = view.y + (f.y + 0.5) * view.k - 10 - t * 28
+      ctx.globalAlpha = t < 0.7 ? 1 : 1 - (t - 0.7) / 0.3
+      ctx.strokeStyle = 'rgba(8,12,20,0.9)'; ctx.strokeText(f.text, x, y)
+      ctx.fillStyle = f.color; ctx.fillText(f.text, x, y)
+    }
+    ctx.globalAlpha = 1
   }
 
   private drawVfx(now: number) {

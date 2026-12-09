@@ -5,7 +5,7 @@ import type { Empire, GameState } from './types'
 
 export interface SavedGame {
   v: 2
-  state: Omit<GameState, 'owner' | 'edgePos' | 'postsBy' | 'changed' | 'fx' | 'empires'> & { empires: Omit<Empire, 'edge'>[] }
+  state: Omit<GameState, 'owner' | 'edgePos' | 'postsBy' | 'bgrid' | 'changed' | 'fx' | 'empires'> & { empires: Omit<Empire, 'edge'>[] }
   /** alternating run lengths over the owner array: [value, run, value, run, ...] */
   ownerRle: number[]
 }
@@ -18,8 +18,8 @@ export function serialize(s: GameState): SavedGame {
     else { rle.push(cur, run); cur = s.owner[i]; run = 1 }
   }
   rle.push(cur, run)
-  const { owner: _o, edgePos: _e, postsBy: _p, changed: _c, fx: _f, empires, attacks, ...rest } = s
-  void _o; void _e; void _p; void _c; void _f
+  const { owner: _o, edgePos: _e, postsBy: _p, bgrid: _g, changed: _c, fx: _f, empires, attacks, ...rest } = s
+  void _o; void _e; void _g; void _p; void _c; void _f
   return {
     v: 2,
     ownerRle: rle,
