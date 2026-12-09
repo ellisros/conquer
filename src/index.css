@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Montserrat Variable", system-ui, sans-serif;
+  --color-ink: #0b0d14;
+  --color-panel: #1b1c25;
+  --color-panel2: #252733;
+  --color-edge: #34374a;
+  --color-gold: #f2c14e;
+  --color-gold-dim: #5a4510;
+  --color-pine: #1f4d36;
+  --color-pine-hi: #2f7a55;
+  --color-teal: #3ddc97;
+  --color-blood: #e5484d;
+  --color-mute: #8b90a3;
+}
+
+html, body, #root { height: 100%; margin: 0; background: var(--color-ink); color: #fff; overflow: hidden; }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; touch-action: none; }
+canvas { display: block; touch-action: none; }
+
+@layer components {
+  .panel { background: rgb(27 28 37 / 0.94); border: 1px solid rgb(255 255 255 / 0.07); border-radius: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.45); backdrop-filter: blur(6px); }
+  .label { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #fff; }
+  .muted { color: var(--color-mute); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; border-radius: 7px; border: 1px solid var(--color-edge); background: var(--color-panel2); padding: 0.6rem 1rem; font-size: 0.78rem; cursor: pointer; transition: filter .12s, transform .06s, background .12s; }
+  .btn:hover:not(:disabled) { filter: brightness(1.25); }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-gold { background: var(--color-gold-dim); border-color: var(--color-gold); color: var(--color-gold); }
+  .btn-green { background: var(--color-pine); border-color: var(--color-pine-hi); color: #d9ffe9; }
+  .btn-red { background: #4a1d20; border-color: var(--color-blood); color: #ffd6d8; }
+  .chip { border: 1px solid var(--color-edge); background: var(--color-panel2); border-radius: 7px; padding: 0.4rem 0.7rem; font-weight: 800; font-size: 0.75rem; letter-spacing: 0.08em; cursor: pointer; }
+  .chip[data-on="true"] { background: var(--color-gold-dim); border-color: var(--color-gold); color: var(--color-gold); }
+  input[type="range"] { accent-color: var(--color-gold); }
+}
+
+@keyframes pop-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+.pop-in { animation: pop-in .18s ease-out both; }
+@keyframes toast { 0% { opacity: 0; transform: translateY(10px); } 10%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+.toast { animation: toast 3.2s ease both; }

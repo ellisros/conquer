@@ -79,9 +79,9 @@ describe('simulation', () => {
     expect(buildCity(s, 0, 0).ok).toBe(false)
   })
 
-  it('rejects invasions without a border and accepts neighbours', () => {
+  it('rejects invasions without a border', () => {
     const s = createGame(map, cfg({ startTerritory: 0, aiCount: 1 }))
-    const far = s.territories.findIndex((t, i) => i !== 0 && !map.territories[0].neighbours.some((n) => n.id === i))
+    const far = s.territories.findIndex((_t, i) => i !== 0 && !map.territories[0].neighbours.some((n) => n.id === i))
     if (far >= 0) expect(invade(s, map, 0, far, 500).ok).toBe(false)
   })
 
