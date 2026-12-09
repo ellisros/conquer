@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { sound } from '../audio/sound'
 import { ACHIEVEMENTS, unlocked } from '../game/achievements'
 import type { Game } from '../game/game'
-import { BUILDINGS, RANKS } from '../sim/balance'
+import { B, BUILDINGS, RANKS } from '../sim/balance'
 import { PLAYER_ID } from '../sim/state'
 import { BUILDING_TYPES } from '../sim/types'
 import { clock, fmt } from './format'
@@ -29,10 +29,11 @@ export function HowTo({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col gap-3 text-sm leading-relaxed">
         <p><b className="text-gold">Start.</b> When the match loads, click any free land to place your country, then press Start. Dozens of rival countries begin as small discs around the world.</p>
         <p><b className="text-gold">Goal.</b> Control 40% of all land, or be the last country standing.</p>
-        <p><b className="text-gold">The map.</b> Every pixel is a unit of land. Scroll to zoom down to single pixels, drag to pan. Click a tile to see who owns it.</p>
-        <p><b className="text-gold">Attacking.</b> Double-click land that isn't yours (or select it and press Attack). The Send slider sets how much of your army goes. Troops take land pixel by pixel from your border; more troops push faster. Enemy land costs far more than empty land, and both sides lose soldiers. The <b>×</b> on a front pill retreats the survivors.</p>
-        <p><b className="text-gold">Boats.</b> Land you can't walk to is invaded by sea: double-click it and a troop boat sails from your nearest coast. You have 2 boats, plus 1 per Port.</p>
+        <p><b className="text-gold">The map.</b> Every pixel is a unit of land. Scroll to zoom down to single pixels, drag to pan, or click the minimap. Red arrows at the screen edge point at attacks on you that are out of view.</p>
+        <p><b className="text-gold">Attacking.</b> Click land that isn't yours: troops march at once, and clicking again reinforces the front. Right-click (or long-press) anywhere to inspect instead. The Send slider sets how much of your army goes. Troops take land pixel by pixel from your border; more troops push faster. Enemy land costs far more than empty land, and both sides lose soldiers. The <b>×</b> on a front pill retreats the survivors.</p>
+        <p><b className="text-gold">Boats.</b> Land you can't walk to is invaded by sea: click it and a troop boat sails from your nearest coast. You have 2 boats, plus 1 per Port.</p>
         <p><b className="text-gold">Army and economy.</b> Your population is your strength: troops are drawn from it, everyone else works and pays gold. The Army slider sets how much of it serves. A big army trains faster and hits harder but earns less. Hire mercenaries when you need troops right now.</p>
+        <p><b className="text-gold">Diplomacy.</b> Inspect a rival and press Propose peace: a treaty stops all attacks both ways for {B.PACT_TIME} s. Countries at war elsewhere, or facing a bigger army, say yes more often; warlords rarely do. Rivals losing to you may beg for peace. You can break a treaty, but they won't forget it, and a strong warlord may break one with you.</p>
         <p><b className="text-gold">Encirclement.</b> Surround a pocket of land with no coast and it surrenders to you all at once. Watch your own enclaves.</p>
         <p><b className="text-gold">Progress.</b> Objectives pay gold; growing your share of the world raises your rank ({RANKS.slice(1).map((r) => r.name).join(', ')}), each with a reward. Destroying a country hands you its treasury.</p>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -43,7 +44,7 @@ export function HowTo({ onClose }: { onClose: () => void }) {
             </div>
           ))}
         </div>
-        <p className="text-xs text-mute">Keys: C/F/P/D place buildings · Esc cancel / menu · Space pause · 1–4 speed · Tab stats · +/− zoom · H find my country.</p>
+        <p className="text-xs text-mute">Keys: C/F/P/D place buildings · Esc cancel / menu · Space pause · 1–4 speed · Tab stats · +/− zoom · H find my country · M minimap.</p>
       </div>
     </Modal>
   )

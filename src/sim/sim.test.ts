@@ -5,6 +5,7 @@ import type { WorldRaw } from '../world/types'
 import { buildFromRaw, prepareWorld } from '../world/world'
 import { startAttack, retreat } from './attacks'
 import { launchBoat } from './boats'
+import { acceptOffer, atPeace, breakPact, peaceWill, proposePeace, stepDiplomacy } from './diplomacy'
 import { collapsePockets } from './pockets'
 import { B, captureRate } from './balance'
 import { canPlace, placeBuilding } from './buildings'
@@ -343,5 +344,43 @@ describe('boats, pockets and goals', () => {
     expect(s.events.some((e) => e.kind === 'goal')).toBe(true)
     expect(s.empires[0].gold).toBeGreaterThan(g0 + 777)
     expect(s.goals.filter((g) => !g.done).length).toBe(3)
+  })
+})
+
+describe('diplomacy', () => {
+  it('a treaty stops fighting, blocks attacks both ways, then expires', () => {
+    const world = flatWorld()
+    const s = duel(world)
+    s.empires.forEach((e) => { e.troops = 3000; e.thinkAt = Infinity })
+    s.time = 200
+    expect(startAttack(s, world, 0, 1, 500).ok).toBe(true)
+    // A busy, outgunned turtle says yes.
+    s.empires[1].persona = 'turtle'; s.empires[1].troops = 400
+    let r = proposePeace(s, 0, 1)
+    for (let i = 0; i < 20 && !r.accepted; i++) { s.asks = []; r = proposePeace(s, 0, 1) }
+    expect(r.accepted).toBe(true)
+    expect(s.attacks.length).toBe(0) // the front came home
+    expect(startAttack(s, world, 0, 1, 500).ok).toBe(false)
+    expect(startAttack(s, world, 1, 0, 100).ok).toBe(false)
+    s.time += B.PACT_TIME + 1
+    stepDiplomacy(s)
+    expect(atPeace(s, 0, 1)).toBe(false)
+    expect(s.events.some((e) => e.kind === 'pactEnd')).toBe(true)
+    expect(startAttack(s, world, 0, 1, 500).ok).toBe(true)
+  })
+
+  it('asking again too soon is refused; breaking a treaty is remembered', () => {
+    const world = flatWorld()
+    const s = duel(world)
+    s.time = 200
+    s.empires[1].persona = 'warlord'; s.empires[0].troops = 10; s.empires[1].troops = 5000
+    expect(proposePeace(s, 0, 1).accepted).toBe(false) // a warlord with the bigger army laughs
+    expect(proposePeace(s, 0, 1).ok).toBe(false)
+    s.offers.push({ from: 1, to: 0, until: s.time + 25 })
+    expect(acceptOffer(s, 1, 0).ok).toBe(true)
+    breakPact(s, 0, 1)
+    expect(atPeace(s, 0, 1)).toBe(false)
+    expect(s.empires[1].betrayedBy).toBe(0)
+    expect(peaceWill(s, 0, 1)).toBe(0)
   })
 })

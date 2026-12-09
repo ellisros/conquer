@@ -4,6 +4,7 @@ import { AI, B, PERSONA, type AiProfile } from './balance'
 import { boatLimit, launchBoat, ownMasses } from './boats'
 import { hire, hireOffer } from './army'
 import { canPlace, costFor, placeBuilding } from './buildings'
+import { atPeace, breakPact, offerPeace } from './diplomacy'
 import { draw } from './rng'
 import { N8, inBounds } from './territory'
 import type { Attack, BuildingType, Empire, GameState } from './types'
@@ -99,6 +100,7 @@ function overseas(s: GameState, w: World, e: Empire, peace: number): [number, nu
     const d = Math.hypot(x - cx, y - cy)
     if (d > 650) continue
     const o = s.owner[q] - 1
+    if (atPeace(s, e.id, o)) continue
     const worth = o < 0 ? 2.5 : e.troops / Math.max(10, s.empires[o].troops)
     if (o >= 0 && (worth < 1.5 || (s.empires[o].isPlayer && s.time < peace))) continue
     const score = worth / (1 + d / 150)
@@ -127,6 +129,7 @@ function attack(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<numb
   const leader = leaderOf(s)
   const free = [...found.keys()].some((t) => t < 0)
   let best = -2, bestScore = 0
+  let betray = -1
   for (const [t, c] of found) {
     const ongoing = mine.find((a) => a.target === t)
     let score: number
@@ -138,6 +141,9 @@ function attack(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<numb
       const d = s.empires[t]
       if (!d.alive || (d.isPlayer && s.time < p.peace)) continue
       const ratio = e.troops / Math.max(10, d.troops)
+      // Treaties hold, except that a much stronger warlord or opportunist may tear one up.
+      const treaty = atPeace(s, e.id, t)
+      if (treaty && !(ratio > 3 && (e.persona === 'warlord' || e.persona === 'opportunist') && draw(s) < 0.04)) continue
       // Troops sitting at the cap stop regenerating: a full army attacks even an even match.
       if (ratio < p.minRatio && !(ready > 0.92 && ratio > 0.7)) continue
       const cost = B.ENEMY_COST + (d.troops / Math.max(1, d.pixels)) * B.DENSITY_COST
@@ -153,7 +159,7 @@ function attack(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<numb
       if (ongoing) score *= 0.6
     }
     score *= 1 + (draw(s) - 0.5) * 2 * p.blunder
-    if (score > bestScore) { bestScore = score; best = t }
+    if (score > bestScore) { bestScore = score; best = t; betray = t >= 0 && atPeace(s, e.id, t) ? t : -1 }
   }
   const send = e.troops * p.commit
   const sailing = s.boats.filter((b) => b.owner === e.id).length
@@ -166,7 +172,21 @@ function attack(s: GameState, w: World, e: Empire, p: AiProfile, found: Map<numb
   if (best < 0) { startAttack(s, w, e.id, -1, send * 0.75); return }
   if (mine.length >= p.maxAttacks && !mine.some((a) => a.target === best)) return
   const d = s.empires[best]
+  if (betray === best) breakPact(s, e.id, best)
   startAttack(s, w, e.id, best, send, d.sx / d.pixels, d.sy / d.pixels)
+}
+
+/**
+ * AIs ask the player for peace when it suits them: losing a war against the player, or busy with
+ * someone else while the player sits on their border with a real army.
+ */
+function diplomacy(s: GameState, e: Empire, p: AiProfile, found: Map<number, Contact>, threat: Attack | null) {
+  const pl = s.empires.find((x) => x.isPlayer)
+  if (!pl?.alive || s.time < p.peace || atPeace(s, e.id, pl.id) || e.persona === 'warlord') return
+  const vsPlayer = s.attacks.find((x) => x.attacker === pl.id && x.target === e.id)
+  const losing = vsPlayer && vsPlayer.troops > e.troops * 1.3
+  const distracted = threat && threat.attacker !== pl.id && found.has(pl.id) && pl.troops > e.troops * 0.6
+  if ((losing && draw(s) < 0.12) || (distracted && draw(s) < 0.05)) offerPeace(s, e.id, pl.id)
 }
 
 export function aiThink(s: GameState, w: World, id: number) {
@@ -181,5 +201,6 @@ export function aiThink(s: GameState, w: World, id: number) {
   // Rich and threatened (or rich and idle): buy an army with the leftover treasury.
   const offer = hireOffer(e)
   if (offer.troops > 0 && e.gold > offer.cost * (threat ? 1.2 : 4)) hire(s, id)
+  diplomacy(s, e, p, found, threat)
   attack(s, w, e, p, found, threat)
 }

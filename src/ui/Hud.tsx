@@ -1,4 +1,4 @@
-import { Anchor, BarChart3, Building2, Check, ChevronDown, ChevronUp, Coins, Crown, Factory, Locate, Menu, Minus, Pause, Play, Plus, Sailboat, Settings, Shield, Shuffle, Swords, Target, Trash2, UserPlus, Users, X } from 'lucide-react'
+import { Anchor, BarChart3, Handshake, Map as MapIcon, Building2, Check, ChevronDown, ChevronUp, Coins, Crown, Factory, Locate, Menu, Minus, Pause, Play, Plus, Sailboat, Settings, Shield, Shuffle, Swords, Target, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { SPEEDS, type Game } from '../game/game'
 import { B, BUILDINGS, RANKS } from '../sim/balance'
@@ -61,12 +61,13 @@ export function TopBar({ game }: { game: Game }) {
   )
 }
 
-export function Controls({ game, onStats, onMenu, onFind, onZoom, onSettings }: { game: Game; onStats: () => void; onMenu: () => void; onFind: () => void; onZoom: (f: number) => void; onSettings: () => void }) {
+export function Controls({ game, onStats, onMenu, onFind, onZoom, onSettings, onMinimap, minimap }: { game: Game; onStats: () => void; onMenu: () => void; onFind: () => void; onZoom: (f: number) => void; onSettings: () => void; onMinimap: () => void; minimap: boolean }) {
   return (
     <div className="panel pointer-events-auto flex items-center gap-1 p-1">
       <button className="ibtn" title="Zoom out (-)" onClick={() => onZoom(1 / 1.5)}><Minus size={15} /></button>
       <button className="ibtn" title="Zoom in (+)" onClick={() => onZoom(1.5)}><Plus size={15} /></button>
       <button className="ibtn" title="Find my country (H)" onClick={onFind}><Locate size={15} /></button>
+      <button className="ibtn hidden xl:inline-grid" title="Minimap (M)" data-on={minimap} onClick={onMinimap}><MapIcon size={15} /></button>
       <div className="mx-0.5 h-5 w-px bg-white/10" />
       <button className="ibtn" title="Pause (Space)" onClick={() => game.setPaused(!game.paused)}>{game.paused ? <Play size={15} /> : <Pause size={15} />}</button>
       {SPEEDS.map((s, i) => <button key={s} className="ibtn w-7 text-[0.7rem] font-black" title={`Speed ${s}× (${i + 1})`} data-on={!game.paused && game.speed === s} onClick={() => game.setSpeed(s)}>{s}×</button>)}
@@ -108,6 +109,7 @@ export function Leaderboard({ game, onFly }: { game: Game; onFly: (x: number, y:
                   <span className="w-4 text-right text-[0.62rem] tabular-nums text-mute">{r}</span>
                   <Dot c={e.color} />
                   <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                  {game.atPeace(e.id) && <Handshake size={12} className="text-teal" aria-label="Peace treaty" />}
                   {r === 1 && <Crown size={11} className="text-gold" />}
                   <span className="tabular-nums text-mute">{pct(e.pixels / world.landCount)}</span>
                 </button>
@@ -217,7 +219,50 @@ function EmpireCard({ e, game }: { e: Empire; game: Game }) {
       {you && <Row k="Gold" v={fmt(e.gold)} />}
       {e.kills > 0 && <Row k="Countries destroyed" v={e.kills} />}
       <Row k="Buildings" v={`${e.counts.city}C · ${e.counts.factory}F · ${e.counts.port}P · ${e.counts.post}D`} />
-      {!you && odds > 0 && <div className={`text-[0.68rem] font-bold ${odds >= 1.5 ? 'text-teal' : odds >= 0.7 ? 'text-gold' : 'text-blood'}`}>{odds >= 1.5 ? 'Your strike force outnumbers them' : odds >= 0.7 ? 'Even fight: expect heavy losses' : 'They badly outnumber your strike force'}</div>}
+      {!you && <Diplomacy e={e} game={game} />}
+      {!you && odds > 0 && !game.atPeace(e.id) && <div className={`text-[0.68rem] font-bold ${odds >= 1.5 ? 'text-teal' : odds >= 0.7 ? 'text-gold' : 'text-blood'}`}>{odds >= 1.5 ? 'Your strike force outnumbers them' : odds >= 0.7 ? 'Even fight: expect heavy losses' : 'They badly outnumber your strike force'}</div>}
+    </div>
+  )
+}
+
+function Diplomacy({ e, game }: { e: Empire; game: Game }) {
+  const pact = game.pactWith(e.id)
+  if (pact) {
+    const px = game.selPixel
+    return (
+      <div className="mt-1 flex flex-col gap-1.5 rounded-md border border-teal/30 bg-teal/10 p-2">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-teal"><Handshake size={14} /> Peace treaty · {Math.ceil(pact.until - game.state.time)} s left</div>
+        <button className="btn btn-red py-1.5 text-[0.68rem]" title="Breaking a treaty makes them far less willing to trust you again" onClick={() => game.betray(e.id, px?.x ?? -1, px?.y ?? -1)}><Swords size={13} /> Break treaty &amp; attack</button>
+      </div>
+    )
+  }
+  const odds = game.peaceOdds(e.id)
+  const word = odds >= 0.6 ? 'likely' : odds >= 0.3 ? 'maybe' : 'unlikely'
+  return (
+    <div className="mt-1 flex flex-col gap-0.5">
+      <button className="btn whitespace-nowrap py-1.5 text-[0.68rem]" title={`Asks for ${B.PACT_TIME} s of peace. They decide based on your army, their wars and their temperament.`} onClick={() => game.proposePeace(e.id)}>
+        <Handshake size={14} /> Propose peace
+      </button>
+      <span className="text-center text-[0.62rem] font-bold text-mute">Acceptance: <span className={odds >= 0.6 ? 'text-teal' : odds >= 0.3 ? 'text-gold' : 'text-blood'}>{word}</span></span>
+    </div>
+  )
+}
+
+/** An AI asking the player for peace: answer before it lapses. */
+export function OfferCard({ game }: { game: Game }) {
+  const o = game.offer
+  if (!o) return null
+  const e = game.state.empires[o.from]
+  const left = Math.max(0, Math.ceil(o.until - game.state.time))
+  return (
+    <div key={o.from} className="panel pop-in pointer-events-auto mx-auto flex items-center gap-3 border border-teal/40 px-3 py-2">
+      <Handshake size={18} className="text-teal" />
+      <div className="text-xs">
+        <div className="flex items-center gap-1.5 font-black"><Dot c={e.color} />{e.name} proposes peace</div>
+        <div className="font-bold text-mute">{B.PACT_TIME} s without attacks either way · army {fmt(e.troops + e.away)} · {left} s to answer</div>
+      </div>
+      <button className="btn btn-green px-3 py-1.5 text-[0.68rem]" onClick={() => game.answerOffer(true)}>Accept</button>
+      <button className="btn px-3 py-1.5 text-[0.68rem]" onClick={() => game.answerOffer(false)}>Decline</button>
     </div>
   )
 }
@@ -232,7 +277,7 @@ export function InfoPanel({ game }: { game: Game }) {
   const mine = owner === PLAYER_ID
   const commit = game.commit()
   const sea = land && !mine && game.overseas(px.x, px.y)
-  const go = (label: string) => (
+  const go = (label: string) => owner >= 0 && game.atPeace(owner) ? null : (
     <button className="btn btn-go mt-1" disabled={commit < (sea ? B.BOAT_MIN : B.MIN_ATTACK)} onClick={() => game.attackAt(px.x, px.y)}>
       {sea ? <Sailboat size={14} /> : <Swords size={14} />} {sea ? 'Invade by boat' : label} · {fmt(commit)}
     </button>
@@ -420,10 +465,11 @@ export function Tooltip({ game, tip }: { game: Game; tip: { x: number; y: number
   const color = e ? e.color : '#8b90a3'
   let hint = ''
   if (game.spawning) hint = land && owner < 0 ? 'Click to start here' : ''
-  else if (owner === PLAYER_ID) hint = 'Your territory'
+  else if (owner === PLAYER_ID) hint = 'Your territory · click for info'
   else if (land) {
     const sea = game.overseas(x, y)
-    hint = owner >= 0 && game.contested(x, y, owner) ? 'Front line' : `Double-click to ${sea ? 'invade by boat' : owner < 0 ? 'expand' : 'attack'}`
+    const pact = owner >= 0 ? game.pactWith(owner) : undefined
+    hint = pact ? `Peace treaty · ${Math.ceil(pact.until - game.state.time)} s left` : owner >= 0 && game.contested(x, y, owner) ? 'Front line · click to reinforce' : `Click to ${sea ? 'invade by boat' : owner < 0 ? 'expand' : 'attack'} · right-click for info`
   }
   return (
     <div className="pointer-events-none fixed z-20 rounded-md border border-white/10 bg-[#15161d]/95 px-2.5 py-1.5 text-xs shadow-xl" style={{ left: Math.min(tip.cx + 14, window.innerWidth - 220), top: Math.min(tip.cy + 14, window.innerHeight - 60) }}>

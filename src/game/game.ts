@@ -4,6 +4,7 @@ import { hire, hireOffer } from '../sim/army'
 import { AI, B, PERSONA, RANKS } from '../sim/balance'
 import { boatLimit, launchBoat, ownMasses } from '../sim/boats'
 import { buildingAt, canPlace, demolish, placeBuilding } from '../sim/buildings'
+import { acceptOffer, atPeace, breakPact, declineOffer, pactWith, peaceWill, proposePeace } from '../sim/diplomacy'
 import { retreat, startAttack, type ActionResult } from '../sim/attacks'
 import { PLAYER_ID, createGame, needsSpawn, spawnPlayer } from '../sim/state'
 import { step } from '../sim/step'
@@ -105,7 +106,7 @@ export class Game implements Scene {
           break
         case 'attackEnd':
           if (e.a === me && e.n) this.log(`Front with ${nm(e.b)} closed: nothing left to take`, 'info')
-          else if (e.a === me) this.log(`Attack on ${nm(e.b)} ran out of troops`, 'info')
+          else if (e.a === me && e.b >= 0) this.log(`Attack on ${nm(e.b)} ran out of troops`, 'info')
           else if (e.b === me && !e.n) { this.log(`You held off ${nm(e.a)}`, 'good'); sound.play('select') }
           break
         case 'eliminated':
@@ -149,6 +150,25 @@ export class Game implements Scene {
             this.announce({ title: `Rank up: ${r.name}`, sub: `${Math.round(r.share * 1000) / 10}% of the world · +${fmt(r.reward)} gold`, tone: 'gold', icon: '★' })
             if (e.n >= 3) this.achieve('empire')
           }
+          break
+        case 'pact':
+          if (e.a === me || e.b === me) {
+            sound.play('goal')
+            const other = e.a === me ? e.b : e.a
+            this.announce({ title: `Peace with ${nm(other)}`, sub: `No attacks either way for ${e.n} s`, tone: 'good', icon: '🤝' })
+          }
+          break
+        case 'pactEnd':
+          if (e.a === me || e.b === me) { sound.play('alert'); this.log(`Treaty with ${nm(e.a === me ? e.b : e.a)} has expired`, 'bad') }
+          break
+        case 'offer':
+          if (e.b === me) sound.play('select')
+          break
+        case 'betrayal':
+          if (e.b === me) {
+            sound.play('alert')
+            this.announce({ title: `${nm(e.a)} broke the treaty!`, sub: 'Their army is coming', tone: 'bad', icon: '⚠' })
+          } else if (e.a !== me) this.log(`${nm(e.a)} betrayed ${nm(e.b)}`, 'info')
           break
         case 'trade':
           if (e.a === me || e.b === me) { sound.play('coin'); if (this.player.tradeGold >= 5000) this.achieve('tycoon') }
@@ -200,7 +220,7 @@ export class Game implements Scene {
     this.paused = false
     this.lastPx = this.player.pixels
     sound.startMusic()
-    this.say(`Expand! Double-click unclaimed land beside you. Rivals leave you alone for ${AI[this.state.config.difficulty].peace} s.`, 'good')
+    this.say(`Expand! Click unclaimed land beside you. Rivals leave you alone for ${AI[this.state.config.difficulty].peace} s.`, 'good')
   }
 
   say(text: string, tone: Tone = 'info') {
@@ -225,6 +245,37 @@ export class Game implements Scene {
     return r
   }
 
+  // ---- diplomacy -----------------------------------------------------------
+
+  pactWith(id: number) { return pactWith(this.state, PLAYER_ID, id) }
+  atPeace(id: number) { return atPeace(this.state, PLAYER_ID, id) }
+  /** rough odds shown to the player before asking */
+  peaceOdds(id: number) { return peaceWill(this.state, PLAYER_ID, id) }
+  get offer() { return this.state.offers.find((o) => o.to === PLAYER_ID) ?? null }
+
+  proposePeace(id: number) {
+    const r = proposePeace(this.state, PLAYER_ID, id)
+    if (!r.ok) return this.fail(r.reason)
+    if (!r.accepted) { sound.play('error'); this.say(`${this.state.empires[id].name} refused peace`, 'bad') }
+    this.notify()
+    return r
+  }
+
+  /** Tear up a treaty and attack at once (the only way to hit a treaty partner). */
+  betray(id: number, x = -1, y = -1) {
+    breakPact(this.state, PLAYER_ID, id)
+    this.say(`You broke the treaty with ${this.state.empires[id].name}`, 'bad')
+    return x >= 0 ? this.attackAt(x, y) : this.attack(id)
+  }
+
+  answerOffer(yes: boolean) {
+    const o = this.offer
+    if (!o) return
+    if (yes) { const r = acceptOffer(this.state, o.from, o.to); if (!r.ok) this.fail(r.reason) }
+    else declineOffer(this.state, o.from, o.to)
+    this.notify()
+  }
+
   get boatsOut() { return this.state.boats.filter((b) => b.owner === PLAYER_ID).length }
   get boatCap() { return boatLimit(this.state, PLAYER_ID) }
 
@@ -242,6 +293,8 @@ export class Game implements Scene {
   overseas(x: number, y: number) {
     return !ownMasses(this.state, this.world, PLAYER_ID).has(this.world.mass[y * this.world.w + x])
   }
+
+  peaceWith = (id: number) => atPeace(this.state, PLAYER_ID, id)
 
   persona(id: number) { return PERSONA[this.state.empires[id].persona] }
 

@@ -43,6 +43,9 @@ export const B = {
   POCKET_MAX: 4000,
   /** share of a fallen empire's gold the conqueror takes */
   LOOT_SHARE: 1,
+  /** peace treaties: length, and how long before asking the same country again */
+  PACT_TIME: 180,
+  PACT_RETRY: 45,
 
   // buildings
   MIN_SPACING: 6,

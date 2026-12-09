@@ -3,6 +3,7 @@ import { NAV_CELL } from '../world/types'
 import { startAttack, type ActionResult } from './attacks'
 import { B } from './balance'
 import { oceanCellNear } from './buildings'
+import { pactWith } from './diplomacy'
 import { pushEvent } from './events'
 import { astar, simplify } from './path'
 import { inBounds, isCoastal, setOwner } from './territory'
@@ -40,6 +41,8 @@ export function launchBoat(s: GameState, w: World, id: number, tx: number, ty: n
   if (!inBounds(w, tx, ty) || !w.land[ty * w.w + tx]) return { ok: false, reason: 'Pick land to invade' }
   const val = s.owner[ty * w.w + tx]
   if (val === id + 1) return { ok: false, reason: 'That is your own land' }
+  const pact = val ? pactWith(s, id, val - 1) : undefined
+  if (pact) return { ok: false, reason: `Peace treaty with ${s.empires[val - 1].name} (${Math.ceil(pact.until - s.time)} s left)` }
   if (s.boats.filter((b) => b.owner === id).length >= boatLimit(s, id)) return { ok: false, reason: `All ${boatLimit(s, id)} boats are at sea (ports add more)` }
   troops = Math.min(troops, e.troops)
   if (troops < B.BOAT_MIN) return { ok: false, reason: `A boat needs at least ${B.BOAT_MIN} troops` }

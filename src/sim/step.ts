@@ -5,6 +5,7 @@ import { AI, B } from './balance'
 import { reindexBuildings, stepPosts } from './buildings'
 import { pushEvent, pushFx } from './events'
 import { stepBoats } from './boats'
+import { stepDiplomacy } from './diplomacy'
 import { stepGoals } from './goals'
 import { collapsePockets } from './pockets'
 import { stepRails } from './rails'
@@ -92,6 +93,7 @@ export function step(s: GameState, w: World, dt = B.STEP) {
   stepRails(s, w, tick % 20 === 0)
   stepTrade(s, w, dt)
   stepBoats(s, w, dt)
+  if (tick % 10 === 5) stepDiplomacy(s)
   if (tick % (B.POCKET_EVERY * 10) === 7) collapsePockets(s, w)
   if (tick % 10 === 3) for (const e of s.empires) if (e.isPlayer) stepGoals(s, w, e.id)
   if (tick % 10 === 0) checkEnd(s, w)

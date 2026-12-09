@@ -16,6 +16,8 @@ export interface Scene {
   placing: { type: BuildingType; x: number; y: number; ok: boolean } | null
   /** attack target marker, or the chosen capital in setup */
   focus: { x: number; y: number } | null
+  /** countries at peace with the player (drawn with a treaty mark) */
+  peaceWith?: (id: number) => boolean
 }
 
 export interface ViewHandlers {
@@ -67,6 +69,7 @@ export class PixelView {
   private moved = 0
   private pinch = 0
   private lastClick = { t: 0, x: 0, y: 0 }
+  private downAt = 0
   private shots: Shot[] = []
   private booms: Boom[] = []
   private seenBuildings = new Map<number, number>()
@@ -190,6 +193,7 @@ export class PixelView {
       c.setPointerCapture(e.pointerId)
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       this.moved = 0
+      this.downAt = performance.now()
       this.pinch = this.pointers.size === 2 ? this.pinchDist() : 0
     })
     on('pointermove', (e) => {
@@ -221,7 +225,9 @@ export class PixelView {
         this.handlers.onDoubleClick?.(x, y)
         this.lastClick.t = 0
       } else this.lastClick = { t: now, x: e.clientX, y: e.clientY }
-      this.handlers.onClick?.(x, y, e.clientX, e.clientY, e.button)
+      // A long press (touch has no right button) inspects instead of acting.
+      const button = now - this.downAt > 450 ? 2 : e.button
+      this.handlers.onClick?.(x, y, e.clientX, e.clientY, button)
     }
     on('pointerup', up)
     on('pointercancel', up)
@@ -457,6 +463,7 @@ export class PixelView {
       }
       if (c.e === leader && leader.pixels > 200) this.crown(c.x, ny - c.fs * 0.95, c.fs * 0.9)
       if (you && c.e.rank > 0) this.chevrons(c.x - hw - c.fs * 0.5, ny, c.fs * 0.8, c.e.rank)
+      if (!you && this.scene.peaceWith?.(c.e.id)) this.treaty(c.x + hw + c.fs * 0.5, ny, c.fs * 0.8)
     }
   }
 
@@ -469,6 +476,21 @@ export class PixelView {
     ctx.moveTo(-s * 0.5, s * 0.3); ctx.lineTo(-s * 0.55, -s * 0.25); ctx.lineTo(-s * 0.22, 0); ctx.lineTo(0, -s * 0.4)
     ctx.lineTo(s * 0.22, 0); ctx.lineTo(s * 0.55, -s * 0.25); ctx.lineTo(s * 0.5, s * 0.3); ctx.closePath()
     ctx.fill(); ctx.stroke()
+    ctx.restore()
+  }
+
+  /** Treaty mark: a small white flag on a teal disc. */
+  private treaty(x: number, y: number, s: number) {
+    const { ctx } = this
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.beginPath(); ctx.arc(0, 0, s * 0.62, 0, Math.PI * 2)
+    ctx.fillStyle = '#0f3b2c'; ctx.fill()
+    ctx.strokeStyle = '#3ddc97'; ctx.lineWidth = Math.max(1, s * 0.1); ctx.stroke()
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(1, s * 0.09); ctx.lineCap = 'round'
+    ctx.beginPath(); ctx.moveTo(-s * 0.2, s * 0.35); ctx.lineTo(-s * 0.2, -s * 0.35); ctx.stroke()
+    ctx.fillStyle = '#fff'
+    ctx.beginPath(); ctx.moveTo(-s * 0.2, -s * 0.35); ctx.lineTo(s * 0.32, -s * 0.2); ctx.lineTo(-s * 0.2, -s * 0.02); ctx.closePath(); ctx.fill()
     ctx.restore()
   }
 
@@ -844,6 +866,69 @@ export class PixelView {
       ctx.restore()
     }
     for (const id of this.fronts.keys()) if (!live.has(id)) this.fronts.delete(id)
+    this.drawThreats(st)
+  }
+
+  /**
+   * Attacks on the player and hostile boats that are off screen get an arrow at the screen edge,
+   * pointing at them, with their troop count: nothing sneaks up unseen.
+   */
+  private drawThreats(st: GameState) {
+    const { ctx, view } = this
+    const me = this.scene.playerId
+    const items: { x: number; y: number; n: number; boat: boolean }[] = []
+    for (const a of st.attacks) if (a.target === me && a.lx >= 0) items.push({ x: a.lx, y: a.ly, n: a.troops, boat: false })
+    for (const b of st.boats) if (b.target === me) items.push({ x: b.x, y: b.y, n: b.troops, boat: true })
+    // Keep clear of the HUD: top bar above, dock below.
+    const L = 22, R = this.cw - 22, T = 78, Bt = this.ch - 130
+    if (R <= L || Bt <= T) return
+    const cx = this.cw / 2, cy = (T + Bt) / 2
+    for (const it of items) {
+      const sx = view.x + it.x * view.k, sy = view.y + it.y * view.k
+      if (sx >= 0 && sy >= 0 && sx <= this.cw && sy <= this.ch) continue
+      const dx = sx - cx, dy = sy - cy
+      const t = Math.min((dx > 0 ? R - cx : L - cx) / (dx || 1e-9), (dy > 0 ? Bt - cy : T - cy) / (dy || 1e-9))
+      const x = cx + dx * t, y = cy + dy * t
+      const ang = Math.atan2(dy, dx)
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.rotate(ang)
+      ctx.fillStyle = '#e5484d'
+      ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(8, -7); ctx.lineTo(8, 7); ctx.closePath(); ctx.fill()
+      ctx.restore()
+      ctx.beginPath(); ctx.arc(x, y, 11, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(90,16,20,0.92)'; ctx.fill()
+      ctx.strokeStyle = '#e5484d'; ctx.lineWidth = 1.5; ctx.stroke()
+      ctx.font = `800 10px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+      ctx.fillStyle = '#fff'; ctx.fillText(it.boat ? '⛵' : '!', x, y + 0.5)
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(10,14,24,0.9)'
+      const label = fmt(it.n)
+      const ly = y + (y > cy ? -19 : 19)
+      ctx.strokeText(label, x, ly); ctx.fillStyle = '#ffb0b2'; ctx.fillText(label, x, ly)
+    }
+  }
+
+  // ---- minimap -------------------------------------------------------------
+
+  /** Whole-world thumbnail with the current view outlined. */
+  paintMinimap(ctx: CanvasRenderingContext2D, mw: number, mh: number) {
+    ctx.imageSmoothingEnabled = true
+    ctx.fillStyle = '#1d4c7c'; ctx.fillRect(0, 0, mw, mh)
+    ctx.drawImage(this.off, 0, 0, mw, mh)
+    const { w, h } = this.scene.world
+    const sx = mw / w, sy = mh / h
+    const x0 = (-this.view.x / this.view.k) * sx, y0 = (-this.view.y / this.view.k) * sy
+    const vw = (this.cw / this.view.k) * sx, vh = (this.ch / this.view.k) * sy
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 3; ctx.strokeRect(x0, y0, vw, vh)
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.strokeRect(x0, y0, vw, vh)
+  }
+
+  /** Centre the view on a world point at the current zoom. */
+  centerOn(x: number, y: number) {
+    this.fly = null
+    this.view.x = this.cw / 2 - x * this.view.k
+    this.view.y = this.ch / 2 - y * this.view.k
+    this.clamp()
   }
 
   private drawRings(now: number) {

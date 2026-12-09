@@ -47,6 +47,8 @@ export interface Empire {
   thinkAt: number
   hitBy: number
   hitAt: number
+  /** last country that broke a treaty with this one (-1 none) */
+  betrayedBy: number
   counts: Record<BuildingType, number>
   persona: Persona
   /** countries this empire finished off */
@@ -156,7 +158,12 @@ export interface Attack {
   reseedAt?: number
 }
 
-export type GameEventKind = 'attack' | 'attackEnd' | 'eliminated' | 'victory' | 'trade' | 'built' | 'annex' | 'boat' | 'landed' | 'goal' | 'rank' | 'loot'
+export type GameEventKind = 'attack' | 'attackEnd' | 'eliminated' | 'victory' | 'trade' | 'built' | 'annex' | 'boat' | 'landed' | 'goal' | 'rank' | 'loot' | 'pact' | 'pactEnd' | 'offer' | 'betrayal'
+
+/** A peace treaty between two countries, symmetric. */
+export interface Pact { a: number; b: number; until: number }
+/** An AI asking the player for peace, open until `until`. */
+export interface PeaceOffer { from: number; to: number; until: number }
 
 export interface GameEvent {
   seq: number
@@ -200,6 +207,10 @@ export interface GameState {
   rails: Rail[]
   ships: Ship[]
   boats: Boat[]
+  pacts: Pact[]
+  offers: PeaceOffer[]
+  /** last peace request per (from, to), for the retry cooldown */
+  asks: { from: number; to: number; t: number }[]
   /** the player's active objectives */
   goals: Goal[]
   goalsDone: number

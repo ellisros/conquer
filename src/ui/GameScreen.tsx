@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Game } from '../game/game'
 import { sound } from '../audio/sound'
 import { PixelView } from '../render/pixelView'
 import { BUILDINGS } from '../sim/balance'
 import { BUILDING_TYPES } from '../sim/types'
-import { BannerView, Controls, Dock, Feed, Fronts, InfoPanel, Leaderboard, Objectives, SpawnPanel, ToastView, Tooltip, TopBar } from './Hud'
+import { BannerView, OfferCard, Controls, Dock, Feed, Fronts, InfoPanel, Leaderboard, Objectives, SpawnPanel, ToastView, Tooltip, TopBar } from './Hud'
+import { Minimap } from './Minimap'
 import { EndModal, PauseMenu, SettingsModal, StatsModal } from './Modals'
 
 export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: () => void; onRematch: () => void }) {
@@ -15,6 +16,9 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
   const [menu, setMenu] = useState(false)
   const [statsOpen, setStatsOpen] = useState(false)
   const [settings, setSettings] = useState(false)
+  const [mini, setMini] = useState(() => localStorage.getItem('conquer.minimap') !== '0')
+  const toggleMini = () => setMini((m) => { localStorage.setItem('conquer.minimap', m ? '0' : '1'); return !m })
+  const getView = useCallback(() => viewRef.current, [])
   const [watching, setWatching] = useState(false)
   const wasPaused = useRef(false)
   const menuOpen = useRef(false)
@@ -51,12 +55,13 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
           if (x >= 0) game.tryPlace(x, y)
           return
         }
-        if (button !== 0) return
-        game.select(x, y, Math.max(2, 9 / view.view.k))
-      },
-      onDoubleClick: (x, y) => {
-        if (x < 0 || game.spawning || game.paused || game.placing || !game.player.alive) return
-        if (game.ownerAt(x, y) !== 0) game.attackAt(x, y)
+        // Left-click on someone else's land attacks it (repeat clicks reinforce); anything else, or
+        // right-click / long-press, inspects.
+        const slack = Math.max(2, 9 / view.view.k)
+        if (button !== 0 || x < 0 || !game.player.alive || !game.isLand(x, y) || game.ownerAt(x, y) === game.playerId) { game.select(x, y, slack); return }
+        const owner = game.ownerAt(x, y)
+        if (owner >= 0 && game.atPeace(owner)) { game.select(x, y, slack); game.say(`Peace treaty with ${game.state.empires[owner].name}: break it from the panel to attack`, 'info'); return }
+        game.attackAt(x, y)
       },
     }
     if (game.spawning) view.resetView(); else { const p = game.player; view.focus(p.sx / Math.max(1, p.pixels), p.sy / Math.max(1, p.pixels)); sound.startMusic() }
@@ -86,6 +91,7 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
       else if (e.key === '+' || e.key === '=') view.zoomBy(1.4)
       else if (e.key === '-') view.zoomBy(1 / 1.4)
       else if (k === 'h') find()
+      else if (k === 'm') toggleMini()
     }
     window.addEventListener('keydown', key)
     return () => {
@@ -105,9 +111,9 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
       <div className="pointer-events-none absolute inset-0 flex flex-col gap-2 p-2.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <TopBar game={game} />
-          <Controls game={game} onStats={() => setStatsOpen(true)} onMenu={() => openMenu(true)} onFind={find} onZoom={(f) => viewRef.current?.zoomBy(f)} onSettings={() => setSettings(true)} />
+          <Controls game={game} onStats={() => setStatsOpen(true)} onMenu={() => openMenu(true)} onFind={find} onZoom={(f) => viewRef.current?.zoomBy(f)} onSettings={() => setSettings(true)} onMinimap={toggleMini} minimap={mini} />
         </div>
-        <div className="absolute inset-x-0 top-16 flex justify-center"><BannerView game={game} onFly={fly} /></div>
+        <div className="pointer-events-none absolute inset-x-0 top-16 flex justify-center"><BannerView game={game} onFly={fly} /></div>
         {game.spawning && <SpawnPanel game={game} onRandom={() => {
           const w = game.world
           for (let i = 0; i < 400; i++) {
@@ -126,10 +132,12 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
         <div className="flex flex-col items-center gap-1.5">
           <ToastView game={game} />
           {game.placing && <div className="panel px-3 py-1 text-xs font-bold text-gold">Click your land to place a {BUILDINGS[game.placing.type].name} · Esc to cancel</div>}
+          {!game.spawning && <OfferCard game={game} />}
           {!game.spawning && <Fronts game={game} onFly={fly} />}
           {!game.spawning && game.player.alive && <Dock game={game} />}
         </div>
       </div>
+      {mini && <div className="pointer-events-none absolute bottom-2.5 left-2.5 hidden xl:block"><Minimap world={game.world} view={getView} /></div>}
       <Tooltip game={game} tip={game.paused ? null : tip} />
       {menu && <PauseMenu game={game} onResume={() => openMenu(false)} onQuit={onQuit} />}
       {statsOpen && !menu && <StatsModal game={game} onClose={() => setStatsOpen(false)} />}

@@ -1,5 +1,6 @@
 import type { World } from '../world/types'
 import { B, captureRate } from './balance'
+import { pactWith } from './diplomacy'
 import { pushEvent } from './events'
 import { MinHeap } from './path'
 import { draw } from './rng'
@@ -54,6 +55,8 @@ export function startAttack(s: GameState, w: World, attacker: number, target: nu
   if (!e?.alive) return { ok: false, reason: 'Empire destroyed' }
   if (target === attacker) return { ok: false, reason: 'That is your own land' }
   if (target >= 0 && !s.empires[target]?.alive) return { ok: false, reason: 'Empire already destroyed' }
+  const pact = target >= 0 ? pactWith(s, attacker, target) : undefined
+  if (pact) return { ok: false, reason: `Peace treaty with ${s.empires[target].name} (${Math.ceil(pact.until - s.time)} s left)` }
   troops = Math.min(troops, e.troops)
   if (troops < B.MIN_ATTACK) return { ok: false, reason: 'Not enough troops' }
 
