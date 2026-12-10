@@ -129,7 +129,7 @@ function stepAttack(s: GameState, w: World, a: Attack, dt: number): boolean {
   const e = s.empires[a.attacker]
   const def = a.target >= 0 ? s.empires[a.target] : null
   if (def && !def.alive) return false
-  a.acc += captureRate(a.troops, !!def) * (1 + e.railBoost) * dt
+  a.acc += captureRate(a.troops, !!def, a.queued!.size) * (1 + e.railBoost) * dt
   let n = Math.floor(a.acc)
   a.acc -= n
   while (n-- > 0 && a.troops > 0) {
@@ -160,7 +160,8 @@ function stepAttack(s: GameState, w: World, a: Attack, dt: number): boolean {
       if (w.land[q] && s.owner[q] === targetVal(a)) pushPixel(s, w, a, q, depth + (dx && dy ? 1.41 : 1))
     }
   }
-  return a.troops > 0
+  // A remnant under one soldier would crawl forever at ~0 px/s: send it home and end the front.
+  return a.troops >= 1
 }
 
 export function stepAttacks(s: GameState, w: World, dt: number) {
@@ -171,7 +172,7 @@ export function stepAttacks(s: GameState, w: World, dt: number) {
       s.attacks.splice(s.attacks.indexOf(a), 1)
       const e = s.empires[a.attacker]
       if (a.troops > 0) e.troops += a.troops
-      pushEvent(s, 'attackEnd', a.attacker, a.target, a.troops > 0 ? 1 : 0)
+      pushEvent(s, 'attackEnd', a.attacker, a.target, a.troops >= 1 ? 1 : 0)
     }
   }
 }

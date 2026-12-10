@@ -158,17 +158,25 @@ export function AchievementsModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="ACHIEVEMENTS" onClose={onClose} wide>
       <p className="mb-3 text-xs text-mute">{have.size} of {ACHIEVEMENTS.length} unlocked</p>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {ACHIEVEMENTS.map((a) => {
-          const on = have.has(a.id)
-          return (
-            <div key={a.id} className={`flex items-center gap-3 rounded-md border p-2.5 ${on ? 'border-gold/50 bg-gold/10' : 'border-edge bg-panel2 opacity-60'}`}>
-              <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${on ? 'bg-gold/20 text-gold' : 'bg-white/5 text-mute'}`}>{on ? <Trophy size={16} /> : <Lock size={14} />}</span>
-              <div><div className="text-sm font-black">{a.name}</div><div className="text-xs text-mute">{a.text}</div></div>
+      {[...new Set(ACHIEVEMENTS.map((a) => a.cat))].map((cat) => {
+        const list = ACHIEVEMENTS.filter((a) => a.cat === cat)
+        return (
+          <section key={cat} className="mb-4">
+            <h3 className="label mb-2 flex justify-between"><span>{cat}</span><span className="muted tabular-nums">{list.filter((a) => have.has(a.id)).length}/{list.length}</span></h3>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {list.map((a) => {
+                const on = have.has(a.id)
+                return (
+                  <div key={a.id} className={`flex items-center gap-3 rounded-md border p-2.5 ${on ? 'border-gold/50 bg-gold/10' : 'border-edge bg-panel2 opacity-60'}`}>
+                    <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${on ? 'bg-gold/20 text-gold' : 'bg-white/5 text-mute'}`}>{on ? <Trophy size={16} /> : <Lock size={14} />}</span>
+                    <div><div className="text-sm font-black">{a.name}</div><div className="text-xs text-mute">{a.text}</div></div>
+                  </div>
+                )
+              })}
             </div>
-          )
-        })}
-      </div>
+          </section>
+        )
+      })}
     </Modal>
   )
 }

@@ -44,12 +44,33 @@ function duel(world = flatWorld(), split = 100, gap = 0): GameState {
 }
 
 describe('capture rate', () => {
-  it('scales with troops but never explodes', () => {
+  it('more troops take land clearly faster, without exploding', () => {
     const [a, b, c] = [captureRate(100), captureRate(1000), captureRate(10000)]
-    expect(b).toBeGreaterThan(a * 2)
-    expect(c).toBeGreaterThan(b * 2)
+    expect(b).toBeGreaterThan(a * 4) // 10x the army is ~4.5x the speed
+    expect(c).toBeGreaterThan(b * 4)
     expect(c / a).toBeLessThan(30)
-    expect(c).toBeLessThan(400)
+    expect(c).toBeLessThan(1000)
+  })
+
+  it('a wider front takes more pixels per second', () => {
+    expect(captureRate(1000, false, 1000)).toBeGreaterThan(captureRate(1000, false, 100) * 2)
+  })
+
+  it('a bigger attack conquers the same free land sooner', () => {
+    const time = (troops: number) => {
+      const world = flatWorld(400, 200)
+      const s = createGame(world, cfg({ startX: 200, startY: 100 }))
+      s.empires.forEach((e) => { e.thinkAt = Infinity })
+      spawnPlayer(s, world, 200, 100)
+      const p = s.empires[0]
+      const goal = p.pixels + 1500
+      p.troops = troops
+      startAttack(s, world, 0, -1, troops)
+      let t = 0
+      while (p.pixels < goal && t < 600) { step(s, world); t++ }
+      return t
+    }
+    expect(time(20000)).toBeLessThan(time(2000) / 3.5)
   })
 })
 
@@ -497,5 +518,22 @@ describe('barracks', () => {
       return s.empires[0].troops
     }
     expect(run(3)).toBeGreaterThan(run(0) * 1.3)
+  })
+})
+
+describe('achievements', () => {
+  it('a couple hundred, unique ids, and every check runs on a live match', async () => {
+    const { ACHIEVEMENTS, due } = await import('../game/achievements')
+    expect(ACHIEVEMENTS.length).toBeGreaterThanOrEqual(200)
+    expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(ACHIEVEMENTS.length)
+    const world = flatWorld()
+    const s = duel(world)
+    const c = { e: s.empires[0], s, land: world.landCount, t: {}, career: { matches: 0, wins: 0, kills: 0, launches: 0 }, speed: 1, troopPct: 50 }
+    const none = due(c, new Set())
+    s.empires[0].gold = 60000
+    const rich = due(c, new Set()).map((a) => a.id)
+    expect(rich).toContain('hoarder')
+    expect(rich).toContain('gold-25000')
+    expect(none.map((a) => a.id)).not.toContain('hoarder')
   })
 })

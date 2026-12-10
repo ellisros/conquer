@@ -23,9 +23,15 @@ export const B = {
   HIRE_PRICE: 0.6,
   HIRE_CEILING: 0.75,
 
-  // pixel warfare: capture speed in pixels/second = RATE_COEF * troops^RATE_EXP (x ENEMY_SPEED when fighting)
-  RATE_COEF: 2.6,
-  RATE_EXP: 0.48,
+  // pixel warfare: capture speed in pixels/second =
+  //   RATE_COEF * troops^RATE_EXP, x (front / FRONT_REF)^FRONT_EXP into free land, x ENEMY_SPEED when fighting
+  // so a bigger army is clearly faster, and a big country's long border doesn't settle at a crawl.
+  // Wars skip the front term: they stay as long as the armies, not the borders, make them.
+  RATE_COEF: 1.11,
+  RATE_EXP: 0.65,
+  /** frontier pixels of a fresh spawn disc's border, roughly */
+  FRONT_REF: 64,
+  FRONT_EXP: 0.35,
   /** taking defended land is slower than settling empty land: wars last long enough to answer */
   ENEMY_SPEED: 0.4,
   NEUTRAL_COST: 0.9,
@@ -136,7 +142,8 @@ export const WEAPON_INFO: Record<Weapon, WeaponInfo> = {
 export const buildingCost = (type: BuildingType, owned: number) => Math.round(BUILDINGS[type].base * BUILDINGS[type].growth ** owned)
 
 /** Pixels per second a force of this size can capture. */
-export const captureRate = (troops: number, enemy = false) => B.RATE_COEF * Math.max(0, troops) ** B.RATE_EXP * (enemy ? B.ENEMY_SPEED : 1)
+export const captureRate = (troops: number, enemy = false, front: number = B.FRONT_REF) =>
+  B.RATE_COEF * Math.max(0, troops) ** B.RATE_EXP * (enemy ? B.ENEMY_SPEED : (Math.max(1, front) / B.FRONT_REF) ** B.FRONT_EXP)
 
 export interface AiProfile {
   interval: number

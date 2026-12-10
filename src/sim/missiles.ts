@@ -79,6 +79,7 @@ function detonate(s: GameState, w: World, m: Missile) {
   const hitPx = new Map<number, number>()
   let cleared = 0
   const { x1: cx, y1: cy } = m
+  const victim = s.owner[cy * w.w + cx] - 1
   for (let y = Math.max(0, cy - r); y <= Math.min(w.h - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(w.w - 1, cx + r); x++) {
     const d = Math.hypot(x - cx, y - cy)
     if (d > r) continue
@@ -107,7 +108,7 @@ function detonate(s: GameState, w: World, m: Missile) {
   s.boats = s.boats.filter((b) => !bomb || (b.x - cx) ** 2 + (b.y - cy) ** 2 > r * r)
   for (const b of [...s.buildings]) if ((b.x - cx) ** 2 + (b.y - cy) ** 2 <= r * r) removeBuilding(s, b.id)
   pushFx(s, { k: 'blast', x: cx, y: cy, r, c: m.owner, w: WEAPONS.indexOf(m.weapon) })
-  pushEvent(s, 'blast', m.owner, s.owner[cy * w.w + cx] - 1, cleared, cx, cy)
+  pushEvent(s, 'blast', m.owner, victim, cleared, cx, cy)
 }
 
 export const inCrater = (s: GameState, x: number, y: number) => s.craters.some((c) => (c.x - x) ** 2 + (c.y - y) ** 2 <= c.r * c.r)

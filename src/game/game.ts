@@ -12,7 +12,7 @@ import { launchMissile, siloWait } from '../sim/missiles'
 import { WEAPONS, type Building, type BuildingType, type GameState, type MatchConfig, type Weapon } from '../sim/types'
 import type { World } from '../world/types'
 import { fmt } from '../ui/format'
-import { unlock } from './achievements'
+import { addCareer, career, due, unlock } from './achievements'
 import { writeSave } from './saves'
 
 export const SPEEDS = [1, 2, 4, 8]
@@ -51,6 +51,12 @@ export class Game implements Scene {
   private lastSave = 0
   private lastSeq: number
   private lastPx = 0
+  /** per-match achievement counters (shortcut: not saved, so a loaded game restarts them) */
+  tally: Record<string, number> = {}
+  private foes = new Set<number>()
+  private giants = new Set<number>()
+  private killTimes: number[] = []
+  private lastAch = 0
 
   constructor(public world: World, public state: GameState) {
     this.speed = state.config.speed
@@ -89,6 +95,7 @@ export class Game implements Scene {
     const head = this.banners[0]
     if (head && nowMs - head.at > 3200) { this.banners.shift(); if (this.banners[0]) this.banners[0].at = nowMs; this.notify() }
     if (nowMs - this.lastNotify > 160) { this.lastNotify = nowMs; this.notify() }
+    if (!this.spawning && nowMs - this.lastAch > 1000) { this.lastAch = nowMs; this.pollAchievements() }
     if (nowMs - this.lastSave > 30000 && !this.state.over) { this.lastSave = nowMs; writeSave(this.state) }
   }
 
@@ -103,23 +110,32 @@ export class Game implements Scene {
       const at = e.x !== undefined && e.x >= 0 ? { x: e.x, y: e.y! } : {}
       switch (e.kind) {
         case 'attack':
+          if (e.a === me) { this.bump('attacks'); if (e.b >= 0) { this.foes.add(e.b); this.tally.foes = this.foes.size; if (s.empires[e.b].pixels > this.player.pixels) this.giants.add(e.b) } }
+          if (e.b === me) this.tally.hitBy = 1
           if (e.b === me) { sound.play('alert'); this.say(`${nm(e.a)} is attacking you!`, 'bad'); this.log(`${nm(e.a)} attacked you`, 'bad') }
           else if (e.a === me && e.b >= 0) this.log(`You declared war on ${nm(e.b)}`, 'info')
           break
         case 'attackEnd':
           if (e.a === me && e.n) this.log(`Front with ${nm(e.b)} closed: nothing left to take`, 'info')
           else if (e.a === me && e.b >= 0) this.log(`Attack on ${nm(e.b)} ran out of troops`, 'info')
-          else if (e.b === me && !e.n) { this.log(`You held off ${nm(e.a)}`, 'good'); sound.play('select') }
+          else if (e.b === me && !e.n) { this.bump('held'); this.log(`You held off ${nm(e.a)}`, 'good'); sound.play('select') }
           break
         case 'eliminated':
           if (e.a === me) { sound.play('defeat'); break }
           if (e.b === me) {
+            addCareer('kills')
+            this.killTimes = [...this.killTimes.filter((k) => s.time - k <= 60), s.time]
+            this.tally.killBurst = Math.max(this.tally.killBurst ?? 0, this.killTimes.length)
+            if (this.giants.has(e.a)) this.tally.giantKill = 1
             sound.play('conquer')
             this.announce({ title: `${s.empires[e.a].name} has fallen`, sub: 'Their treasury is yours', tone: 'good', icon: '⚔', ...at })
             this.achieve('first-blood')
             if (this.player.kills >= 10) this.achieve('warlord')
           }
           this.log(e.b >= 0 ? `${nm(e.b)} destroyed ${nm(e.a)}` : `${nm(e.a)} collapsed`, e.b === me ? 'good' : 'info', at)
+          break
+        case 'built':
+          if (e.a === me) this.bump('built')
           break
         case 'loot':
           if (e.a === me && e.n > 0) { sound.play('coin'); this.log(`Looted ${fmt(e.n)} gold from ${nm(e.b)}`, 'gold') }
@@ -141,6 +157,7 @@ export class Game implements Scene {
           break
         case 'goal':
           if (e.a === me) {
+            this.bump('goals')
             sound.play('goal')
             this.announce({ title: 'Objective complete', sub: `+${fmt(e.n)} gold`, tone: 'gold', icon: '✓' })
           }
@@ -155,6 +172,7 @@ export class Game implements Scene {
           break
         case 'pact':
           if (e.a === me || e.b === me) {
+            this.bump('pacts')
             sound.play('goal')
             const other = e.a === me ? e.b : e.a
             this.announce({ title: `Peace with ${nm(other)}`, sub: `No attacks either way for ${e.n} s`, tone: 'good', icon: '🤝' })
@@ -168,7 +186,7 @@ export class Game implements Scene {
           break
         case 'launch': {
           const wn = WEAPON_INFO[WEAPONS[e.n]].name
-          if (e.a === me) sound.play('launch')
+          if (e.a === me) { sound.play('launch'); this.bump(['strikes', 'atoms', 'hydrogens'][e.n]); addCareer('launches') }
           else if (e.b === me) {
             sound.play('siren')
             this.announce({ title: `Incoming ${wn.toLowerCase()}!`, sub: `Launched by ${nm(e.a)}${e.n ? ' · air defence can stop it' : ''}`, tone: 'bad', icon: '☢', x: e.x, y: e.y })
@@ -180,13 +198,17 @@ export class Game implements Scene {
           else if (e.b === me) this.log(`Your ${WEAPON_INFO[WEAPONS[e.n]].name.toLowerCase()} was shot down by ${nm(e.a)}`, 'bad')
           break
         case 'blast':
+          if (e.b === me && e.n > 0) this.bump('bombed')
           if (e.a === me) {
+            this.bump('burned', e.n); this.tally.bestBlast = Math.max(this.tally.bestBlast ?? 0, e.n)
             if (e.b >= 0 && e.b !== me) this.log(`Direct hit on ${nm(e.b)}${e.n ? ` · ${fmt(e.n)} px burned` : ''}`, 'good', { x: e.x!, y: e.y! })
             if (e.n > 2500) this.achieve('nuke')
           } else if (e.b === me) this.log(`${nm(e.a)}'s missile hit your land${e.n ? ` · ${fmt(e.n)} px burned` : ''}`, 'bad', { x: e.x!, y: e.y! })
           break
         case 'betrayal':
+          if (e.a === me) this.bump('betrayals')
           if (e.b === me) {
+            this.bump('betrayed')
             sound.play('alert')
             this.announce({ title: `${nm(e.a)} broke the treaty!`, sub: 'Their army is coming', tone: 'bad', icon: '⚠' })
           } else if (e.a !== me) this.log(`${nm(e.a)} betrayed ${nm(e.b)}`, 'info')
@@ -196,6 +218,7 @@ export class Game implements Scene {
           break
         case 'victory':
           if (e.a === me) {
+            addCareer('wins')
             sound.play('victory')
             this.achieve('conqueror')
             if (s.time < 900) this.achieve('blitz')
@@ -206,6 +229,23 @@ export class Game implements Scene {
       }
     }
     this.lastSeq = s.nextSeq
+  }
+
+  private bump(k: string, n = 1) { this.tally[k] = (this.tally[k] ?? 0) + n }
+
+  /** Track running highs/lows, then unlock every polled achievement now met. */
+  private pollAchievements() {
+    const s = this.state, e = this.player, t = this.tally
+    if (e.alive) {
+      if (s.time > 60) t.low = Math.min(t.low || Infinity, e.pixels)
+      t.peakGold = Math.max(t.peakGold ?? 0, e.gold)
+      t.peakPx = Math.max(t.peakPx ?? 0, e.pixels)
+      if (t.peakPx >= 1000 && e.pixels < t.peakPx / 2) t.halved = 1
+    }
+    const got = due({ e, s, land: this.world.landCount, t, career: career(), speed: this.speed, troopPct: this.troopPct })
+    for (const a of got.slice(0, 2)) this.achieve(a.id)
+    for (const a of got.slice(2)) unlock(a.id)
+    if (got.length > 2) this.announce({ title: `+${got.length - 2} more achievements`, sub: got.slice(2, 5).map((a) => a.name).join(' · '), tone: 'gold', icon: '🏆' })
   }
 
   private achieve(id: string) {
@@ -240,6 +280,7 @@ export class Game implements Scene {
     this.spawning = false
     this.paused = false
     this.lastPx = this.player.pixels
+    addCareer('matches')
     sound.startMusic()
     this.say(`Expand! Click unclaimed land beside you. Rivals leave you alone for ${AI[this.state.config.difficulty].peace} s.`, 'good')
   }
@@ -262,6 +303,7 @@ export class Game implements Scene {
     const r = hire(this.state, PLAYER_ID)
     if (!r.ok) return this.fail(r.reason)
     sound.play('hire')
+    this.bump('hires'); this.bump('hiredTroops', o.troops)
     this.say(`Hired ${fmt(o.troops)} troops for ${fmt(o.cost)} gold`, 'good')
     return r
   }
@@ -292,8 +334,8 @@ export class Game implements Scene {
   answerOffer(yes: boolean) {
     const o = this.offer
     if (!o) return
-    if (yes) { const r = acceptOffer(this.state, o.from, o.to); if (!r.ok) this.fail(r.reason) }
-    else declineOffer(this.state, o.from, o.to)
+    if (yes) { const r = acceptOffer(this.state, o.from, o.to); if (!r.ok) this.fail(r.reason); else this.bump('accepted') }
+    else { declineOffer(this.state, o.from, o.to); this.bump('declined') }
     this.notify()
   }
 
@@ -347,9 +389,12 @@ export class Game implements Scene {
     const target = this.ownerAt(x, y)
     if (target === PLAYER_ID) return this.fail('That is your own land')
     if (this.overseas(x, y)) return this.sail(x, y)
+    const reinforcing = this.state.attacks.some((a) => a.attacker === PLAYER_ID && a.target === target)
     const r = startAttack(this.state, this.world, PLAYER_ID, target, this.commit(), x, y)
     if (!r.ok && r.reason.startsWith('No border')) return this.sail(x, y)
     if (!r.ok) return this.fail(r.reason)
+    if (reinforcing) this.bump('reinforce')
+    if (this.troopPct >= 100) this.tally.fullSend = 1
     sound.play('attack')
     this.notify()
     return r
@@ -428,7 +473,7 @@ export class Game implements Scene {
   demolish(id: number) {
     const r = demolish(this.state, PLAYER_ID, id)
     if (!r.ok) this.fail(r.reason)
-    else { sound.play('boom'); this.selectedBuilding = -1; this.notify() }
+    else { sound.play('boom'); this.bump('demolished'); this.selectedBuilding = -1; this.notify() }
   }
 
   dispose() { sound.stopMusic() }
