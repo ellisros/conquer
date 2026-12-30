@@ -2,6 +2,7 @@ import type { World } from '../world/types'
 import { B } from './balance'
 import { pushEvent, pushFx } from './events'
 import { inCrater } from './missiles'
+import { hasRule } from './nation'
 import { setOwner } from './territory'
 import type { GameState } from './types'
 
@@ -16,6 +17,7 @@ const scratch = new WeakMap<World, { seen: Int32Array; next: number }>()
  * start only from such pixels along borders, and stop as soon as a region turns out not to be a pocket.
  */
 export function collapsePockets(s: GameState, w: World) {
+  if (hasRule(s, 'noPockets')) return
   let sc = scratch.get(w)
   if (!sc || sc.next > 2e9) scratch.set(w, (sc = { seen: new Int32Array(w.w * w.h), next: 1 }))
   const { seen } = sc
@@ -56,6 +58,8 @@ export function collapsePockets(s: GameState, w: World) {
       const n = px.length
       if (!ok || (v === 0 && inCrater(s, sx / n, sy / n))) continue
       if (v && !(n < s.empires[v - 1].pixels * 0.5 && n <= taker.pixels * 0.25)) continue
+      // An army still fighting its way out (paratroopers) holds its ground.
+      if (v && s.attacks.some((a) => a.attacker === v - 1 && a.lx >= 0 && seen[a.ly * W + a.lx] === id)) continue
       found.push({ px, min, x: Math.round(sx / n), y: Math.round(sy / n), from: v - 1, to: t - 1 })
     }
   }

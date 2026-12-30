@@ -1,6 +1,6 @@
 import type { World } from '../world/types'
 import { NAV_CELL } from '../world/types'
-import { B } from './balance'
+import { B, levelPower } from './balance'
 import { oceanCellNear } from './buildings'
 import { pushEvent, pushFx } from './events'
 import { astar, simplify } from './path'
@@ -30,6 +30,7 @@ function route(s: GameState, w: World, a: Building, b: Building): number[] | nul
 }
 
 const MAX_TRIP = 2200
+const embargoed = (s: GameState, a: number, b: number) => s.embargo.length > 0 && ((s.empires[a].isPlayer && s.embargo.includes(b)) || (s.empires[b].isPlayer && s.embargo.includes(a)))
 
 export function launchShip(s: GameState, w: World, from: Building): boolean {
   const ports = s.byType.port
@@ -37,7 +38,7 @@ export function launchShip(s: GameState, w: World, from: Building): boolean {
   // The five nearest foreign ports, by insertion; own ports only when there are no foreign ones.
   const near: { p: Building; d: number }[] = []
   for (const p of ports) {
-    if (p.owner === from.owner) continue
+    if (p.owner === from.owner || embargoed(s, p.owner, from.owner)) continue
     const d = Math.hypot(p.x - from.x, p.y - from.y)
     if (d >= MAX_TRIP || (near.length === 5 && d >= near[4].d)) continue
     let i = near.length
@@ -78,7 +79,7 @@ export function moveAlong(ship: { route: number[]; dist: number; x: number; y: n
 
 export function stepTrade(s: GameState, w: World, dt: number) {
   for (const b of s.byType.port) {
-    if (s.time < b.nextShip) continue
+    if (s.time < b.nextShip || b.off > s.time) continue
     const active = s.ships.filter((sh) => sh.from === b.id).length
     b.nextShip = s.time + B.PORT_SHIP_INTERVAL
     if (active >= 1) continue
@@ -90,7 +91,8 @@ export function stepTrade(s: GameState, w: World, dt: number) {
       s.ships.splice(s.ships.indexOf(ship), 1)
       const to = s.byId.get(ship.to)
       const foreign = !!to && to.owner !== ship.owner
-      const reward = Math.round((B.TRADE_BASE + ship.len * B.TRADE_PER_PX) * (foreign ? 1.5 : 1))
+      const port = s.byId.get(ship.from)
+      const reward = Math.round((B.TRADE_BASE + ship.len * B.TRADE_PER_PX) * (foreign ? 1.5 : 1) * s.empires[ship.owner].mods.trade * levelPower(port?.level ?? 1))
       s.empires[ship.owner].gold += reward
       s.empires[ship.owner].tradeGold += reward
       if (foreign && s.empires[to!.owner].alive) {

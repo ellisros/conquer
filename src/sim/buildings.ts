@@ -1,12 +1,12 @@
 import type { World } from '../world/types'
 import { NAV_CELL } from '../world/types'
 import type { ActionResult } from './attacks'
-import { B, BUILDINGS, buildingCost } from './balance'
+import { B, BUILDINGS, buildingCost, levelPower } from './balance'
 import { pushEvent, pushFx } from './events'
 import { connectRails } from './rails'
 import { draw } from './rng'
 import { N8, inBounds, isCoastal, setOwner } from './territory'
-import { BUILDING_TYPES, RAILED, type Building, type BuildingType, type GameState } from './types'
+import { BUILDING_TYPES, MAX_LEVEL, RAILED, perType, type Building, type BuildingType, type GameState } from './types'
 
 const G = 16
 const gkey = (x: number, y: number) => ((y / G) | 0) * 4096 + ((x / G) | 0)
@@ -25,10 +25,17 @@ function near(s: GameState, x: number, y: number, r: number): Building[] {
 export function reindexBuildings(s: GameState) {
   s.bgrid = new Map()
   s.byId = new Map()
-  s.byType = Object.fromEntries(BUILDING_TYPES.map((t) => [t, []])) as unknown as GameState['byType']
+  s.byType = perType(() => [])
   s.postsBy = s.empires.map(() => [])
   for (const e of s.empires) for (const t of BUILDING_TYPES) e.counts[t] = 0
   for (const b of s.buildings) addToIndex(s, b)
+  addPower(s)
+}
+
+/** Totals each country's working buildings by level. Cheap enough for once a second, which is how EMPs wear off. */
+export function addPower(s: GameState) {
+  for (const e of s.empires) for (const t of BUILDING_TYPES) e.power[t] = 0
+  for (const b of s.buildings) if (b.off <= s.time) s.empires[b.owner].power[b.type] += levelPower(b.level)
 }
 
 /** Every index lists buildings in `s.buildings` order, so adding one is just an append. */
@@ -39,10 +46,34 @@ function addToIndex(s: GameState, b: Building) {
   s.byId.set(b.id, b)
   s.byType[b.type].push(b)
   s.empires[b.owner].counts[b.type]++
-  if (b.type === 'post') s.postsBy[b.owner].push(b)
+  if (b.type === 'post' || b.type === 'fortress') s.postsBy[b.owner].push(b)
 }
 
-export const costFor = (s: GameState, empire: number, type: BuildingType) => buildingCost(type, s.empires[empire].counts[type])
+export const costFor = (s: GameState, empire: number, type: BuildingType) => Math.round(buildingCost(type, s.empires[empire].counts[type]) * s.empires[empire].mods.build)
+
+export const upgradeCost = (s: GameState, b: Building) =>
+  Math.round(BUILDINGS[b.type].base * B.UPGRADE_COST * B.UPGRADE_GROWTH ** (b.level - 1) * (1 + s.empires[b.owner].counts[b.type] * B.UPGRADE_CROWD) * s.empires[b.owner].mods.build)
+
+export function upgradeBuilding(s: GameState, empire: number, id: number): ActionResult {
+  const b = s.byId.get(id), e = s.empires[empire]
+  if (s.over || !b || b.owner !== empire) return { ok: false, reason: 'Not your building' }
+  if (b.level >= MAX_LEVEL) return { ok: false, reason: 'Already at the highest level' }
+  const cost = upgradeCost(s, b)
+  if (e.gold < cost) return { ok: false, reason: `Upgrading costs ${cost} gold` }
+  e.gold -= cost
+  if (b.off <= s.time) e.power[b.type] += levelPower(b.level + 1) - levelPower(b.level)
+  b.level++
+  e.upgrades++
+  pushFx(s, { k: 'level', x: b.x, y: b.y, c: empire })
+  pushEvent(s, 'upgrade', empire, -1, BUILDING_TYPES.indexOf(b.type), b.x, b.y)
+  return { ok: true }
+}
+
+/** Guard radius of posts and fortresses, cover of air defence; 0 for everything else. */
+export function rangeOf(s: GameState, owner: number, type: BuildingType, level = 1): number {
+  const base = type === 'post' ? B.POST_RADIUS : type === 'sam' ? B.SAM_RADIUS : type === 'fortress' ? B.FORTRESS_RADIUS : 0
+  return base * (1 + (level - 1) * 0.08) * s.empires[owner].mods.reach
+}
 
 const oceanMemo = new WeakMap<World, Int32Array>()
 const RADIUS = 3
@@ -72,7 +103,7 @@ export function canPlace(s: GameState, w: World, empire: number, type: BuildingT
   if (!inBounds(w, x, y) || !w.land[y * w.w + x]) return { ok: false, reason: 'Must be placed on land' }
   if (s.owner[y * w.w + x] !== empire + 1) return { ok: false, reason: 'Must be placed on your territory' }
   if (near(s, x, y, B.MIN_SPACING - 0.01).length) return { ok: false, reason: 'Too close to another building' }
-  if (type === 'port' && (!isCoastal(w, x, y) || oceanCellNear(w, x, y) < 0)) return { ok: false, reason: 'Ports need an ocean coast' }
+  if ((type === 'port' || type === 'shipyard') && (!isCoastal(w, x, y) || oceanCellNear(w, x, y) < 0)) return { ok: false, reason: `${BUILDINGS[type].name}s need an ocean coast` }
   return { ok: true }
 }
 
@@ -86,9 +117,10 @@ export function placeBuilding(s: GameState, w: World, empire: number, type: Buil
     if (e.gold < cost) return { ok: false, reason: 'Not enough gold' }
     e.gold -= cost
   }
-  const b: Building = { id: s.nextId++, type, owner: empire, x, y, t0: s.time, nextShot: type === 'post' ? s.time + 1 : s.time, threatT: -1e9, threatX: x, threatY: y, nextShip: s.time + 4 + draw(s) * B.PORT_SHIP_INTERVAL }
+  const b: Building = { id: s.nextId++, type, owner: empire, x, y, t0: s.time, level: 1, off: 0, nextShot: type === 'post' ? s.time + 1 : s.time, threatT: -1e9, threatX: x, threatY: y, nextShip: s.time + 4 + draw(s) * B.PORT_SHIP_INTERVAL }
   s.buildings.push(b)
   addToIndex(s, b)
+  e.power[type] += 1
   if (RAILED.has(type)) connectRails(s, w, b)
   pushEvent(s, 'built', empire, -1, BUILDING_TYPES.indexOf(type))
   return { ok: true }
@@ -123,11 +155,11 @@ export function buildingAt(s: GameState, x: number, y: number, slack = 3): Build
 /** Defence posts fire on enemy pixels that border their owner's land inside their radius. */
 export function stepPosts(s: GameState, w: World) {
   for (const post of s.byType.post) {
-    if (s.time < post.nextShot || s.time - post.threatT > 4) continue
+    if (post.off > s.time || s.time < post.nextShot || s.time - post.threatT > 4) continue
     post.nextShot = s.time + B.POST_INTERVAL
     const me = s.empires[post.owner]
     if (me.troops < B.POST_SHOT_COST) continue
-    const R = B.POST_RADIUS
+    const R = rangeOf(s, post.owner, 'post', post.level)
     // Gather enemy pixels near the threat that touch our land.
     const cand: number[] = []
     const r = 7
@@ -143,8 +175,8 @@ export function stepPosts(s: GameState, w: World) {
     }
     if (!cand.length) continue
     // Neighbouring posts that can also reach the threat add firepower.
-    const helpers = s.postsBy[post.owner].filter((q) => q !== post && (q.x - post.threatX) ** 2 + (q.y - post.threatY) ** 2 <= (R * 1.6) ** 2).length
-    const shots = Math.min(cand.length, B.POST_SHOTS + helpers * 2)
+    const helpers = s.postsBy[post.owner].filter((q) => q !== post && q.type === 'post' && (q.x - post.threatX) ** 2 + (q.y - post.threatY) ** 2 <= (R * 1.6) ** 2).length
+    const shots = Math.min(cand.length, Math.round((B.POST_SHOTS + (post.level - 1) * 2) * me.mods.post) + helpers * 2)
     for (let i = 0; i < shots; i++) {
       const k = Math.floor(draw(s) * cand.length)
       const p = cand.splice(k, 1)[0]

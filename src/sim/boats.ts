@@ -5,12 +5,13 @@ import { B } from './balance'
 import { oceanCellNear } from './buildings'
 import { pactWith } from './diplomacy'
 import { pushEvent } from './events'
+import { hasRule } from './nation'
 import { astar, simplify } from './path'
 import { inBounds, isCoastal, setOwner } from './territory'
 import { moveAlong } from './trade'
 import type { Boat, GameState } from './types'
 
-export const boatLimit = (s: GameState, id: number) => B.BOATS_BASE + s.empires[id].counts.port
+export const boatLimit = (s: GameState, id: number) => B.BOATS_BASE + s.empires[id].counts.port + Math.floor(s.empires[id].mods.boats)
 
 /** Landmass ids this empire holds land on (sampled from its border). */
 export function ownMasses(s: GameState, w: World, id: number): Set<number> {
@@ -38,6 +39,7 @@ function coastOf(s: GameState, w: World, val: number, x: number, y: number, r: n
 export function launchBoat(s: GameState, w: World, id: number, tx: number, ty: number, troops: number): ActionResult {
   const e = s.empires[id]
   if (s.over || !e.alive) return { ok: false, reason: 'Match is over' }
+  if (hasRule(s, 'noBoats')) return { ok: false, reason: 'Troop boats are disabled in this match' }
   if (!inBounds(w, tx, ty) || !w.land[ty * w.w + tx]) return { ok: false, reason: 'Pick land to invade' }
   const val = s.owner[ty * w.w + tx]
   if (val === id + 1) return { ok: false, reason: 'That is your own land' }
@@ -79,7 +81,7 @@ export function launchBoat(s: GameState, w: World, id: number, tx: number, ty: n
 
 export function stepBoats(s: GameState, w: World, dt: number) {
   for (const b of [...s.boats]) {
-    b.dist += B.BOAT_SPEED * dt
+    b.dist += B.BOAT_SPEED * s.empires[b.owner].mods.sail * dt
     if (b.dist < b.len) { moveAlong(b); continue }
     s.boats.splice(s.boats.indexOf(b), 1)
     const e = s.empires[b.owner]

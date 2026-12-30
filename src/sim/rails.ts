@@ -68,5 +68,5 @@ export function stepRails(s: GameState, w: World, checkBroken: boolean) {
   }
   const count = new Array(s.empires.length).fill(0)
   for (const r of s.rails) if (!r.broken && s.time >= r.t0 + r.dur) count[r.owner]++
-  for (const e of s.empires) e.railBoost = Math.min(B.RAIL_MAX, count[e.id] * B.RAIL_PER_LINK)
+  for (const e of s.empires) e.railBoost = Math.min(B.RAIL_MAX, count[e.id] * B.RAIL_PER_LINK) * e.mods.rail
 }

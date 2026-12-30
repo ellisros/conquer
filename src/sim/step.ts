@@ -1,5 +1,5 @@
 import type { World } from '../world/types'
-import { aiThink } from './ai'
+import { aiThink, minister } from './ai'
 import { stepAttacks } from './attacks'
 import { AI, B } from './balance'
 import { reindexBuildings, stepPosts } from './buildings'
@@ -9,6 +9,9 @@ import { stepDiplomacy } from './diplomacy'
 import { stepGoals } from './goals'
 import { stepMissiles } from './missiles'
 import { collapsePockets } from './pockets'
+import { stepHappenings } from './happenings'
+import { checkMode } from './modes'
+import { stepNations } from './nation'
 import { stepRails } from './rails'
 import { draw } from './rng'
 import { stepTrade } from './trade'
@@ -20,16 +23,17 @@ function economy(s: GameState, dt: number) {
   for (const b of s.boats) s.empires[b.owner].away += b.troops
   for (const e of s.empires) {
     if (!e.alive) continue
-    e.maxPop = e.pixels * B.POP_PER_PIXEL + e.counts.city * B.CITY_POP
-    e.pop += (e.maxPop - e.pop) * B.POP_GROWTH * dt
+    const m = e.mods
+    e.maxPop = (e.pixels * B.POP_PER_PIXEL + e.power.city * B.CITY_POP * m.city) * m.pop
+    e.pop += (e.maxPop - e.pop) * B.POP_GROWTH * m.growth * dt
     // Troops are drawn from the population at a steady rate until armyShare of it is under arms.
     e.troopCap = e.pop * e.armyShare
     const armed = e.troops + e.away
-    const drill = 1 + e.railBoost + Math.min(B.BARRACKS_MAX, e.counts.barracks * B.BARRACKS_TRAIN)
-    if (armed < e.troopCap) e.troops += Math.min(e.troopCap - armed, e.pop * B.TRAIN_RATE * e.armyMul * drill * dt)
+    const drill = 1 + e.railBoost + Math.min(B.BARRACKS_MAX, e.power.barracks * B.BARRACKS_TRAIN)
+    if (armed < e.troopCap) e.troops += Math.min(e.troopCap - armed, e.pop * B.TRAIN_RATE * e.armyMul * drill * m.train * dt)
     else if (e.troops > 0) e.troops -= Math.min(e.troops, (armed - e.troopCap) * 0.05 * dt) // demobilise
     const workers = Math.max(0, e.pop - e.troops - e.away)
-    e.income = (workers * B.POP_INCOME + e.counts.factory * (B.FACTORY_INCOME - B.FACTORY_UPKEEP)) * e.incomeMul
+    e.income = (workers * B.POP_INCOME * m.tax + e.power.factory * B.FACTORY_INCOME * m.factory - e.counts.factory * B.FACTORY_UPKEEP) * e.incomeMul + Math.min(B.INTEREST_MAX, (e.gold * m.interest) / 60)
     e.gold = Math.max(0, e.gold + e.income * dt)
   }
 }
@@ -64,7 +68,7 @@ function checkEnd(s: GameState, w: World) {
       const conq = s.empires[e.hitBy]
       if (conq?.alive) {
         // The conqueror takes the treasury.
-        const loot = Math.round(e.gold * B.LOOT_SHARE)
+        const loot = Math.round(e.gold * B.LOOT_SHARE * conq.mods.loot)
         conq.gold += loot
         conq.kills++
         e.gold = 0
@@ -73,12 +77,11 @@ function checkEnd(s: GameState, w: World) {
       if (front) pushFx(s, { k: 'fall', x: Math.round(front.lx), y: Math.round(front.ly), c: e.hitBy })
     }
   }
-  const alive = s.empires.filter((e) => e.alive)
-  const lead = s.empires.reduce((a, e) => (e.pixels > a.pixels ? e : a), s.empires[0])
-  if (lead.pixels / w.landCount >= B.WIN_SHARE || alive.length === 1) {
+  const winner = checkMode(s, w)
+  if (winner >= 0) {
     s.over = true
-    s.winner = alive.length === 1 ? alive[0].id : lead.id
-    pushEvent(s, 'victory', s.winner)
+    s.winner = winner
+    pushEvent(s, 'victory', winner)
   }
 }
 
@@ -87,6 +90,7 @@ export function step(s: GameState, w: World, dt = B.STEP) {
   if (s.over) return
   s.time += dt
   const tick = Math.round(s.time * 10)
+  stepNations(s, dt, tick % 10 === 2)
   economy(s, dt)
   stepAttacks(s, w, dt)
   stepPosts(s, w)
@@ -98,8 +102,10 @@ export function step(s: GameState, w: World, dt = B.STEP) {
   if (tick % 10 === 5) stepDiplomacy(s)
   if (tick % (B.POCKET_EVERY * 10) === 7) collapsePockets(s, w)
   if (tick % 10 === 3) for (const e of s.empires) if (e.isPlayer) stepGoals(s, w, e.id)
+  if (tick % 10 === 8) stepHappenings(s, w)
   if (tick % 10 === 0) checkEnd(s, w)
   const p = AI[s.config.difficulty]
+  if (tick % 15 === 9) for (const e of s.empires) if (e.isPlayer && e.alive) minister(s, w, e)
   for (const e of s.empires) {
     if (e.alive && !e.isPlayer && s.time >= e.thinkAt) {
       aiThink(s, w, e.id)

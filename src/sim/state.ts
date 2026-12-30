@@ -1,10 +1,15 @@
 import type { World } from '../world/types'
 import { AI, B, PERSONA } from './balance'
+import { POLICIES, TRAITS } from './content'
+import { firstHappening } from './happenings'
+import { baseMods } from './mods'
+import { placeHill } from './modes'
+import { hasRule, refreshMods } from './nation'
 import { initGoals } from './goals'
 import { placeBuilding, reindexBuildings } from './buildings'
 import { draw } from './rng'
 import { N4, inBounds, setOwner } from './territory'
-import type { Empire, GameState, MatchConfig, Persona } from './types'
+import { perType, type Empire, type GameState, type MatchConfig, type Persona } from './types'
 
 const PERSONAS = Object.keys(PERSONA) as Persona[]
 
@@ -113,8 +118,21 @@ function initEconomy(s: GameState, e: Empire, luck: number) {
   e.pop = e.maxPop * B.START_POP * luck
   e.troopCap = e.pop * e.armyShare
   e.troops = e.troopCap * 0.8
-  e.gold = B.START_GOLD * luck * (e.isPlayer ? 1 : 0.8 + draw(s) * 0.5)
+  e.gold = B.START_GOLD * luck * (e.isPlayer ? 1 : 0.8 + draw(s) * 0.5) + (hasRule(s, 'rich') ? 3000 : 0)
 }
+
+const bonusRadius = (s: GameState) => (hasRule(s, 'bigStart') ? 7 : 0)
+
+function settleCapital(s: GameState, w: World, id: number, x: number, y: number) {
+  placeBuilding(s, w, id, 'city', x, y, true)
+  if (hasRule(s, 'fort')) for (const [dx, dy] of N4) if (placeBuilding(s, w, id, 'post', x + dx * 6, y + dy * 6, true).ok) break
+}
+
+/** A country's research, politics and spies at the start of a match (also fills in old saves). */
+export const freshNation = () => ({
+  power: perType(() => 0), trait: '', techs: [], research: null, policies: [], policyAt: 0, buffs: [], mods: baseMods(),
+  opinion: 0, upgrades: 0, opsWon: 0, opsAt: {}, auto: { build: false, upgrade: false, research: false, expand: false },
+})
 
 /** Places (or moves) the player's starting disc and capital. Only allowed before the match clock starts. */
 export function spawnPlayer(s: GameState, w: World, x: number, y: number): boolean {
@@ -126,8 +144,8 @@ export function spawnPlayer(s: GameState, w: World, x: number, y: number): boole
   s.buildings = s.buildings.filter((b) => b.owner !== PLAYER_ID)
   s.rails = s.rails.filter((r) => r.owner !== PLAYER_ID)
   reindexBuildings(s)
-  claimDisc(s, w, PLAYER_ID, p, B.START_RADIUS + 1)
-  placeBuilding(s, w, PLAYER_ID, 'city', x, y, true)
+  claimDisc(s, w, PLAYER_ID, p, B.START_RADIUS + 1 + bonusRadius(s))
+  settleCapital(s, w, PLAYER_ID, x, y)
   e.alive = true
   initEconomy(s, e, 1)
   s.config = { ...s.config, startX: x, startY: y }
@@ -141,7 +159,7 @@ export function createGame(world: World, config: MatchConfig): GameState {
   const s: GameState = {
     worldId: world.id, config, time: 0, rng: (config.seed * 2654435761) >>> 0, nextId: 1, nextSeq: 1,
     owner: new Uint8Array(n), edgePos: new Int32Array(n).fill(-1),
-    empires: [], attacks: [], buildings: [], postsBy: [], bgrid: new Map(), byId: new Map(), byType: { city: [], factory: [], port: [], post: [], barracks: [], sam: [], silo: [] }, rails: [], ships: [], boats: [], pacts: [], missiles: [], craters: [], offers: [], asks: [], goals: [], goalsDone: 0, events: [], fx: [], changed: [], fullRepaint: true,
+    empires: [], attacks: [], buildings: [], postsBy: [], bgrid: new Map(), byId: new Map(), byType: perType(() => []), rails: [], ships: [], boats: [], pacts: [], missiles: [], craters: [], offers: [], asks: [], goals: [], goalsDone: 0, landCount: world.landCount, nextHappening: firstHappening(), embargo: [], hill: null, history: [], events: [], fx: [], changed: [], fullRepaint: true,
     over: false, winner: -1,
   }
   // startX < 0: the player picks a spot on the map before the clock starts (see spawnPlayer).
@@ -157,27 +175,31 @@ export function createGame(world: World, config: MatchConfig): GameState {
     if (hue > 228 && hue < 278) hue = (hue + 60) % 360
     const sat = 0.4 + ((i * 7) % 5) * 0.06, lig = 0.56 + ((i * 3) % 4) * 0.04
     const e: Empire = {
-      id: i, name: player ? 'You' : makeName(s, used),
-      color: player ? PLAYER_COLOR : hslToHex(hue, sat, lig),
+      id: i, name: player ? config.playerName || 'You' : makeName(s, used),
+      color: player ? config.color ?? PLAYER_COLOR : hslToHex(hue, sat, lig),
       isPlayer: player, alive: true, gold: 0, troops: 0, pop: 0, maxPop: 0, troopCap: 0, income: 0, railBoost: 0,
       pixels: 0, sx: 0, sy: 0, edge: [], incomeMul: 1, armyMul: 1, thinkAt: Infinity, hitBy: -1, hitAt: -1e9, betrayedBy: -1, launched: 0, intercepts: 0,
-      counts: { city: 0, factory: 0, port: 0, post: 0, barracks: 0, sam: 0, silo: 0 },
+      counts: perType(() => 0), ...freshNation(),
+      trait: player ? config.trait ?? '' : TRAITS[Math.floor(draw(s) * TRAITS.length)].id,
       armyShare: B.ARMY_SHARE, away: 0, persona: player ? 'opportunist' : PERSONAS[Math.floor(draw(s) * PERSONAS.length)],
       kills: 0, tradeGold: 0, rank: 0, peak: 0, landings: 0, pockets: 0,
     }
     if (!player) e.armyShare = PERSONA[e.persona].army
     s.empires.push(e)
     if (!player) {
+      e.policies = [POLICIES[Math.floor(draw(s) * POLICIES.length)].id]
       e.incomeMul = AI[prof].incomeMul; e.armyMul = AI[prof].armyMul
       e.thinkAt = 0.5 + draw(s) * AI[prof].interval
     }
+    refreshMods(s, e)
     if (p < 0) return
     const luck = player ? 1 : 0.75 + draw(s) * 0.6
-    claimDisc(s, world, i, p, player ? B.START_RADIUS + 1 : B.START_RADIUS - 2 + Math.floor(draw(s) * 4))
-    placeBuilding(s, world, i, 'city', p % world.w, (p / world.w) | 0, true)
+    claimDisc(s, world, i, p, (player ? B.START_RADIUS + 1 : B.START_RADIUS - 2 + Math.floor(draw(s) * 4)) + bonusRadius(s))
+    settleCapital(s, world, i, p % world.w, (p / world.w) | 0)
     initEconomy(s, e, luck)
   })
   reindexBuildings(s)
   initGoals(s)
+  s.hill = placeHill(s, world)
   return s
 }

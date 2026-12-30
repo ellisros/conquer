@@ -1,15 +1,19 @@
+import type { ModeId } from './content'
+import type { Fx as ModFx, Mods } from './mods'
 import type { MinHeap } from './path'
 
 export type Difficulty = 'easy' | 'normal' | 'hard' | 'expert'
-export type BuildingType = 'city' | 'factory' | 'port' | 'post' | 'barracks' | 'sam' | 'silo'
-export const BUILDING_TYPES: BuildingType[] = ['city', 'factory', 'port', 'post', 'barracks', 'sam', 'silo']
+export const BUILDING_TYPES = ['city', 'factory', 'port', 'post', 'barracks', 'sam', 'silo', 'farm', 'market', 'bank', 'university', 'hospital', 'fortress', 'shipyard', 'plant', 'hq', 'radar', 'monument', 'arsenal'] as const
+export type BuildingType = (typeof BUILDING_TYPES)[number]
+export const perType = <T,>(make: (t: BuildingType) => T) => Object.fromEntries(BUILDING_TYPES.map((t) => [t, make(t)])) as Record<BuildingType, T>
+export const MAX_LEVEL = 5
 
 /** Infrastructure that joins the rail network (military sites stay off it). */
-export const RAILED = new Set<BuildingType>(['city', 'factory', 'port'])
+export const RAILED = new Set<BuildingType>(['city', 'factory', 'port', 'plant'])
 
-/** Silo-launched weapons, smallest first. */
-export type Weapon = 'strike' | 'atom' | 'hydrogen'
-export const WEAPONS: Weapon[] = ['strike', 'atom', 'hydrogen']
+/** Silo-launched weapons. Events store an index into this list, so only append. */
+export const WEAPONS = ['strike', 'atom', 'hydrogen', 'cluster', 'buster', 'emp', 'neutron', 'fire', 'airdrop', 'laser', 'mirv'] as const
+export type Weapon = (typeof WEAPONS)[number]
 
 export interface MatchConfig {
   worldId: string
@@ -21,7 +25,20 @@ export interface MatchConfig {
   aiCount: number
   difficulty: Difficulty
   speed: number
+  /** the rest is optional so older saves still load */
+  mode?: ModeId
+  trait?: string
+  mutators?: string[]
+  color?: string
+  /** scenario id, or "daily:YYYY-MM-DD" */
+  scenario?: string
 }
+
+/** A timed effect on one country (world events, spies). */
+export interface Buff { id: string; name: string; good: boolean; until: number; fx: ModFx }
+
+/** What the player lets the ministers do on their own. */
+export interface Auto { build: boolean; upgrade: boolean; research: boolean; expand: boolean }
 
 export type Persona = 'warlord' | 'builder' | 'trader' | 'turtle' | 'opportunist'
 
@@ -57,6 +74,24 @@ export interface Empire {
   /** last country that broke a treaty with this one (-1 none) */
   betrayedBy: number
   counts: Record<BuildingType, number>
+  /** working buildings by type, weighted by level (disabled ones count 0) */
+  power: Record<BuildingType, number>
+  trait: string
+  techs: string[]
+  research: { id: string; left: number; total: number } | null
+  policies: string[]
+  /** when policies may change again */
+  policyAt: number
+  buffs: Buff[]
+  /** all bonuses added up; refreshed once a second and whenever something changes */
+  mods: Mods
+  /** how this country feels about the player, -100..100 */
+  opinion: number
+  upgrades: number
+  opsWon: number
+  /** per spy operation: when it is available again */
+  opsAt: Record<string, number>
+  auto: Auto
   /** missiles fired / shot down by this empire's air defence */
   launched: number
   intercepts: number
@@ -79,6 +114,10 @@ export interface Building {
   x: number
   y: number
   t0: number
+  /** 1..MAX_LEVEL */
+  level: number
+  /** knocked out (EMP, blackout) until this time */
+  off: number
   /** defence post state */
   nextShot: number
   threatT: number
@@ -101,6 +140,8 @@ export interface Missile {
   dur: number
   /** air defence has had its chance at it */
   checked: boolean
+  /** paratroopers aboard */
+  troops?: number
 }
 
 export interface Rail {
@@ -149,7 +190,7 @@ export interface Boat {
 
 export interface Goal {
   id: number
-  kind: 'land' | 'build' | 'conquer' | 'trade' | 'share' | 'boat' | 'pocket'
+  kind: 'land' | 'build' | 'conquer' | 'trade' | 'share' | 'boat' | 'pocket' | 'tech' | 'upgrade' | 'policy' | 'spy' | 'ally' | 'launch' | 'pop' | 'army'
   /** building type for 'build' */
   type?: BuildingType
   target: number
@@ -183,10 +224,10 @@ export interface Attack {
   reseedAt?: number
 }
 
-export type GameEventKind = 'attack' | 'attackEnd' | 'eliminated' | 'victory' | 'trade' | 'built' | 'annex' | 'boat' | 'landed' | 'goal' | 'rank' | 'loot' | 'pact' | 'pactEnd' | 'offer' | 'betrayal' | 'launch' | 'intercept' | 'blast'
+export type GameEventKind = 'attack' | 'attackEnd' | 'eliminated' | 'victory' | 'trade' | 'built' | 'annex' | 'boat' | 'landed' | 'goal' | 'rank' | 'loot' | 'pact' | 'pactEnd' | 'offer' | 'betrayal' | 'launch' | 'intercept' | 'blast' | 'tech' | 'happening' | 'spy' | 'spied' | 'ally' | 'aid' | 'upgrade' | 'plunder'
 
-/** A peace treaty between two countries, symmetric. */
-export interface Pact { a: number; b: number; until: number }
+/** A peace treaty between two countries, symmetric. Allies also join each other's wars. */
+export interface Pact { a: number; b: number; until: number; ally?: boolean }
 /** An AI asking the player for peace, open until `until`. */
 export interface PeaceOffer { from: number; to: number; until: number }
 
@@ -212,9 +253,11 @@ export type Fx =
   /** an empire's last land fell */
   | { k: 'fall'; x: number; y: number; c: number }
   /** a warhead went off: r = blast radius, c = launcher, w = weapon index */
-  | { k: 'blast'; x: number; y: number; r: number; c: number; w: number }
+  | { k: 'blast'; x: number; y: number; r: number; c: number; w: number; tint?: string }
   /** air defence shot a missile down at (x, y) */
   | { k: 'intercept'; x: number; y: number }
+  /** a building was upgraded */
+  | { k: 'level'; x: number; y: number; c: number }
 
 export interface GameState {
   worldId: string
@@ -249,6 +292,16 @@ export interface GameState {
   /** the player's active objectives */
   goals: Goal[]
   goalsDone: number
+  /** land pixels in the world */
+  landCount: number
+  /** when the next world event strikes */
+  nextHappening: number
+  /** countries the player refuses to trade with */
+  embargo: number[]
+  /** king of the hill: the zone, who leads it, and seconds held per empire */
+  hill: { x: number; y: number; r: number; by: number; held: Record<number, number> } | null
+  /** pixels held per empire, sampled every HISTORY_EVERY seconds */
+  history: number[][]
   events: GameEvent[]
   /** transient visual effects, drained by the renderer */
   fx: Fx[]

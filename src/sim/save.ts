@@ -1,7 +1,9 @@
 import type { World } from '../world/types'
 import { reindexBuildings } from './buildings'
 import { rebuildTerritory } from './territory'
-import type { Empire, GameState } from './types'
+import { freshNation } from './state'
+import { firstHappening } from './happenings'
+import { perType, type Empire, type GameState } from './types'
 
 export interface SavedGame {
   v: 2
@@ -43,6 +45,12 @@ export function deserialize(save: SavedGame, w: World): GameState {
     bgrid: new Map(),
     byId: new Map(),
     byType: {},
+    buildings: save.state.buildings.map((b) => ({ ...b, level: b.level ?? 1, off: b.off ?? 0 })),
+    nextHappening: save.state.nextHappening ?? save.state.time + firstHappening(),
+    embargo: save.state.embargo ?? [],
+    landCount: w.landCount,
+    hill: save.state.hill ?? null,
+    history: save.state.history ?? [],
     changed: [],
     fx: [],
     fullRepaint: true,
@@ -52,7 +60,7 @@ export function deserialize(save: SavedGame, w: World): GameState {
     craters: save.state.craters ?? [],
     offers: save.state.offers ?? [],
     asks: save.state.asks ?? [],
-    empires: save.state.empires.map((e) => ({ ...e, betrayedBy: e.betrayedBy ?? -1, launched: e.launched ?? 0, intercepts: e.intercepts ?? 0, edge: [] })),
+    empires: save.state.empires.map((e) => ({ ...freshNation(), ...e, counts: perType(() => 0), betrayedBy: e.betrayedBy ?? -1, launched: e.launched ?? 0, intercepts: e.intercepts ?? 0, edge: [] })),
   } as unknown as GameState // reindexBuildings fills the building indexes
   rebuildTerritory(s, w)
   reindexBuildings(s)

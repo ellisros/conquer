@@ -1,9 +1,9 @@
+import type { Fx } from './mods'
 import type { BuildingType, Difficulty, Persona, Weapon } from './types'
 
 /** All tunable numbers live here. Times are game-seconds, distances are world pixels. */
 export const B = {
   STEP: 0.1,
-  WIN_SHARE: 0.4,
 
   // population & troops
   POP_PER_PIXEL: 6,
@@ -33,7 +33,7 @@ export const B = {
   FRONT_REF: 64,
   FRONT_EXP: 0.35,
   /** taking defended land is slower than settling empty land: wars last long enough to answer */
-  ENEMY_SPEED: 0.4,
+  ENEMY_SPEED: 0.26,
   NEUTRAL_COST: 0.9,
   ENEMY_COST: 3.2,
   /** troops lost per captured pixel scale with the defender's troop density */
@@ -92,6 +92,25 @@ export const B = {
   /** seconds a bomb crater stays radioactive */
   FALLOUT: 75,
   DEMOLISH_REFUND: 0.5,
+  /** each building level adds this much of the building's base effect */
+  LEVEL_POWER: 0.6,
+  /** upgrade price = base * UPGRADE_COST * UPGRADE_GROWTH^(level - 1) * (1 + owned * UPGRADE_CROWD) */
+  UPGRADE_CROWD: 0.2,
+  UPGRADE_COST: 1.1,
+  UPGRADE_GROWTH: 1.9,
+  FORTRESS_RADIUS: 38,
+  FORTRESS_DEFENCE: 1.3,
+  /** alliances: length, and opinion needed before one is considered */
+  ALLY_TIME: 420,
+  ALLY_OPINION: 20,
+  POLICY_WAIT: 25,
+  /** seconds between samples of the land graph */
+  HISTORY_EVERY: 10,
+  /** giants are hard to run: past SPRAWL_FROM of the world's land, each extra share costs this many times as much tax, training and speed */
+  SPRAWL_FROM: 0.1,
+  SPRAWL: 1.5,
+  /** treasury interest never pays more than this per second */
+  INTEREST_MAX: 40,
 }
 
 /** Land-share titles; reaching one pays a bonus. */
@@ -105,16 +124,22 @@ export const RANKS = [
 ]
 
 /** AI temperaments: how much of the population they arm, how eager they are to fight, what they build. */
-export const PERSONA: Record<Persona, { label: string; blurb: string; army: number; aggro: number; build: Record<BuildingType, number> }> = {
-  warlord: { label: 'Warlord', blurb: 'Big army, picks fights', army: 0.5, aggro: 1.5, build: { city: 1, factory: 0.6, port: 0.6, post: 0.8, barracks: 2, sam: 0.7, silo: 1.6 } },
-  builder: { label: 'Builder', blurb: 'Grows cities and industry', army: 0.28, aggro: 0.7, build: { city: 1.6, factory: 1.8, port: 0.8, post: 0.8, barracks: 0.6, sam: 1.2, silo: 0.7 } },
-  trader: { label: 'Trader', blurb: 'Lives off its ports', army: 0.3, aggro: 0.8, build: { city: 1, factory: 1, port: 2.5, post: 0.6, barracks: 0.6, sam: 1, silo: 0.6 } },
-  turtle: { label: 'Turtle', blurb: 'Fortifies and waits', army: 0.42, aggro: 0.5, build: { city: 1.1, factory: 1, port: 0.5, post: 2.4, barracks: 0.8, sam: 2, silo: 0.5 } },
-  opportunist: { label: 'Opportunist', blurb: 'Preys on the weak', army: 0.36, aggro: 1.1, build: { city: 1, factory: 1, port: 1, post: 1, barracks: 1.2, sam: 0.8, silo: 1.2 } },
+export const PERSONA: Record<Persona, { label: string; blurb: string; army: number; aggro: number; build: Partial<Record<BuildingType, number>>; /** research branch they favour */ study: string }> = {
+  warlord: { label: 'Warlord', blurb: 'Big army, picks fights', army: 0.5, aggro: 1.5, build: { city: 1, factory: 0.6, port: 0.6, post: 0.8, barracks: 2, sam: 0.7, silo: 1.6, hq: 2, hospital: 1.5 }, study: 'Warfare' },
+  builder: { label: 'Builder', blurb: 'Grows cities and industry', army: 0.28, aggro: 0.7, build: { city: 1.6, factory: 1.8, port: 0.8, post: 0.8, barracks: 0.6, sam: 1.2, silo: 0.7, farm: 1.6, plant: 2, university: 1.5 }, study: 'Economy' },
+  trader: { label: 'Trader', blurb: 'Lives off its ports', army: 0.3, aggro: 0.8, build: { city: 1, factory: 1, port: 2.5, post: 0.6, barracks: 0.6, sam: 1, silo: 0.6, market: 2, bank: 2, shipyard: 1.5 }, study: 'Navy' },
+  turtle: { label: 'Turtle', blurb: 'Fortifies and waits', army: 0.42, aggro: 0.5, build: { city: 1.1, factory: 1, port: 0.5, post: 2.4, barracks: 0.8, sam: 2, silo: 0.5, fortress: 2.5, radar: 2 }, study: 'Fortification' },
+  opportunist: { label: 'Opportunist', blurb: 'Preys on the weak', army: 0.36, aggro: 1.1, build: { city: 1, factory: 1, port: 1, post: 1, barracks: 1.2, sam: 0.8, silo: 1.2, arsenal: 1.5, hq: 1.5 }, study: 'Intrigue' },
 }
+
+export type BuildingGroup = 'Economy' | 'Military' | 'Strategic'
 
 export interface BuildingInfo {
   name: string
+  group: BuildingGroup
+  /** national bonus per building (counted by level), and how many levels' worth can count */
+  fx?: Fx
+  cap?: number
   base: number
   growth: number
   blurb: string
@@ -122,22 +147,72 @@ export interface BuildingInfo {
 }
 
 export const BUILDINGS: Record<BuildingType, BuildingInfo> = {
-  city: { name: 'City', base: 250, growth: 1.3, key: 'C', blurb: `Raises maximum population by ${B.CITY_POP.toLocaleString()}. More population means more troops and gold.` },
-  factory: { name: 'Factory', base: 400, growth: 1.35, key: 'F', blurb: `+${B.FACTORY_INCOME} gold/s (−${B.FACTORY_UPKEEP} upkeep). Builds railroads to nearby cities, ports and factories; each rail link speeds troop recovery and conquest by ${B.RAIL_PER_LINK * 100}% (max ${B.RAIL_MAX * 100}%).` },
-  port: { name: 'Port', base: 300, growth: 1.3, key: 'P', blurb: 'Coast only. Sends trade ships to other ports for gold (more for foreign ports and long routes) and adds a troop boat to your fleet.' },
-  post: { name: 'Defence post', base: 200, growth: 1.25, key: 'D', blurb: `Guards a ${B.POST_RADIUS}px radius: attackers pay more per pixel there, and it fires back at invaders. Posts support each other.` },
-  barracks: { name: 'Barracks', base: 350, growth: 1.35, key: 'B', blurb: `Trains troops ${B.BARRACKS_TRAIN * 100}% faster (up to +${B.BARRACKS_MAX * 100}% with several).` },
-  sam: { name: 'Air defence', base: 900, growth: 1.4, key: 'A', blurb: `Shoots at enemy missiles aimed within ${B.SAM_RADIUS}px, then reloads for ${B.SAM_RELOAD}s. Big warheads are harder to hit; several sites cover each other.` },
-  silo: { name: 'Missile silo', base: 1400, growth: 1.5, key: 'S', blurb: `Launches missile strikes and nuclear bombs anywhere on the map. Reloads ${B.SILO_RELOAD}s after each launch; more silos, more launches.` },
+  city: { name: 'City', group: 'Economy', base: 250, growth: 1.3, key: 'C', blurb: `Raises maximum population by ${B.CITY_POP.toLocaleString()}. More population means more troops and gold.` },
+  factory: { name: 'Factory', group: 'Economy', base: 400, growth: 1.35, key: 'F', blurb: `+${B.FACTORY_INCOME} gold/s (−${B.FACTORY_UPKEEP} upkeep). Builds railroads to nearby cities, ports and factories; each rail link speeds troop recovery and conquest by ${B.RAIL_PER_LINK * 100}% (max ${B.RAIL_MAX * 100}%).` },
+  port: { name: 'Port', group: 'Economy', base: 300, growth: 1.3, key: 'P', blurb: 'Coast only. Sends trade ships to other ports for gold (more for foreign ports and long routes) and adds a troop boat to your fleet.' },
+  post: { name: 'Defence post', group: 'Military', base: 200, growth: 1.25, key: 'D', blurb: `Guards a ${B.POST_RADIUS}px radius: attackers pay more per pixel there, and it fires back at invaders. Posts support each other.` },
+  barracks: { name: 'Barracks', group: 'Military', base: 350, growth: 1.35, key: 'B', blurb: `Trains troops ${B.BARRACKS_TRAIN * 100}% faster (up to +${B.BARRACKS_MAX * 100}% with several).` },
+  sam: { name: 'Air defence', group: 'Strategic', base: 900, growth: 1.4, key: 'A', blurb: `Shoots at enemy missiles aimed within ${B.SAM_RADIUS}px, then reloads for ${B.SAM_RELOAD}s. Big warheads are harder to hit; several sites cover each other.` },
+  silo: { name: 'Missile silo', group: 'Strategic', base: 1400, growth: 1.5, key: 'S', blurb: `Launches missile strikes and nuclear bombs anywhere on the map. Reloads ${B.SILO_RELOAD}s after each launch; more silos, more launches.` },
+  farm: { name: 'Farm', group: 'Economy', base: 220, growth: 1.22, key: 'Z', fx: { pop: 0.015 }, cap: 10, blurb: 'Feeds a bigger population everywhere in your country.' },
+  market: { name: 'Market', group: 'Economy', base: 380, growth: 1.3, key: 'Y', fx: { tax: 0.03, trade: 0.1 }, cap: 6, blurb: 'Shops and stalls: more taxes and richer trade.' },
+  bank: { name: 'Bank', group: 'Economy', base: 600, growth: 1.4, key: 'K', fx: { interest: 0.012 }, cap: 6, blurb: `Pays interest on the gold you save, up to ${B.INTEREST_MAX}/s.` },
+  university: { name: 'University', group: 'Economy', base: 500, growth: 1.4, key: 'U', fx: { study: 0.3 }, cap: 6, blurb: 'Scholars finish your research sooner.' },
+  plant: { name: 'Power plant', group: 'Economy', base: 700, growth: 1.4, key: 'I', fx: { factory: 0.15, rail: 0.1 }, cap: 4, blurb: 'Electrifies industry and railways. Joins the rail network.' },
+  monument: { name: 'Monument', group: 'Economy', base: 500, growth: 1.5, key: '', fx: { growth: 0.1, guard: 0.02 }, cap: 5, blurb: 'A proud people settles down, and stands its ground.' },
+  hospital: { name: 'Hospital', group: 'Military', base: 450, growth: 1.35, key: 'J', fx: { heal: 0.04 }, cap: 5, blurb: 'Wounded attackers recover and return to your army.' },
+  fortress: { name: 'Fortress', group: 'Military', base: 650, growth: 1.35, key: 'W', blurb: `Thick walls: attackers pay ${B.FORTRESS_DEFENCE * 100}% more within ${B.FORTRESS_RADIUS}px. Does not shoot.` },
+  shipyard: { name: 'Shipyard', group: 'Military', base: 450, growth: 1.35, key: 'X', fx: { boats: 1, sail: 0.1 }, cap: 5, blurb: 'Coast only. More and faster troop boats.' },
+  hq: { name: 'War college', group: 'Military', base: 800, growth: 1.45, key: 'L', fx: { speed: 0.03, cost: -0.015 }, cap: 4, blurb: 'Better officers: quicker, cheaper conquest.' },
+  radar: { name: 'Radar', group: 'Strategic', base: 700, growth: 1.4, key: '', fx: { sam: 0.12, reach: 0.06 }, cap: 4, blurb: 'Guides air defence and extends its reach.' },
+  arsenal: { name: 'Arsenal', group: 'Strategic', base: 1000, growth: 1.5, key: '', fx: { rocket: -0.06, reload: -0.08 }, cap: 5, blurb: 'Cheaper missiles and faster silos.' },
 }
 
-export interface WeaponInfo { name: string; cost: number; radius: number; key: string; /** chance one air-defence shot downs it */ hit: number; blurb: string }
+export interface WeaponInfo {
+  name: string; cost: number; radius: number; key: string; blurb: string
+  /** chance one air-defence shot downs it */
+  hit: number
+  /** share of the land inside that burns back to unclaimed: 1 = solid ground zero with a patchy rim */
+  burn: number
+  /** army / population losses, as multiples of the share of the country that was hit */
+  kill: number
+  popKill: number
+  /** share of the soldiers fighting inside who die */
+  maul: number
+  buildings: 'all' | 'military' | 'none'
+  /** seconds buildings inside stay knocked out */
+  emp?: number
+  /** how long the ground stays unusable, as a share of B.FALLOUT; also keeps the hole from being annexed */
+  fallout?: number
+  /** splits into `count` warheads of another kind over `spread` px */
+  split?: { into: Weapon; count: number; spread: number }
+  /** fixed flight time */
+  flight?: number
+  /** explosion size and sound: 0 small, 1 big, 2 enormous */
+  size: 0 | 1 | 2
+  tint?: string
+}
 
 export const WEAPON_INFO: Record<Weapon, WeaponInfo> = {
-  strike: { name: 'Missile strike', cost: 300, radius: 6, key: 'Q', hit: 0.75, blurb: 'Precision hit: destroys buildings and kills troops in a small area, and mauls any army fighting there. Leaves the land standing.' },
-  atom: { name: 'Atom bomb', cost: 1200, radius: 16, key: 'E', hit: 0.55, blurb: 'Wipes out land, buildings, people and nearby armies. Ground zero becomes unclaimed land.' },
-  hydrogen: { name: 'Hydrogen bomb', cost: 5000, radius: 38, key: 'R', hit: 0.35, blurb: 'A city-killer: devastates a huge area. Hard for air defence to stop.' },
+  strike: { name: 'Missile strike', cost: 300, radius: 6, key: 'Q', hit: 0.75, burn: 0, kill: 3, popKill: 0, maul: 0.4, buildings: 'all', size: 0, blurb: 'Precision hit: destroys buildings and kills troops in a small area, and mauls any army fighting there. Leaves the land standing.' },
+  atom: { name: 'Atom bomb', cost: 1200, radius: 16, key: 'E', hit: 0.55, burn: 1, kill: 2, popKill: 1.5, maul: 0.7, buildings: 'all', fallout: 1, size: 1, blurb: 'Wipes out land, buildings, people and nearby armies. Ground zero becomes unclaimed land.' },
+  hydrogen: { name: 'Hydrogen bomb', cost: 5000, radius: 38, key: 'R', hit: 0.35, burn: 1, kill: 2, popKill: 1.5, maul: 1, buildings: 'all', fallout: 1, size: 2, blurb: 'A city-killer: devastates a huge area. Hard for air defence to stop.' },
+  cluster: { name: 'Cluster missile', cost: 1000, radius: 24, key: '5', hit: 0.75, burn: 0, kill: 3, popKill: 0, maul: 0.4, buildings: 'all', size: 0, split: { into: 'strike', count: 6, spread: 24 }, blurb: 'Six precision strikes scattered over one area. Air defence has to stop each of them.' },
+  buster: { name: 'Bunker buster', cost: 500, radius: 14, key: '6', hit: 0.4, burn: 0, kill: 1.5, popKill: 0, maul: 0.2, buildings: 'military', size: 0, blurb: 'Digs out posts, fortresses, barracks, air defence and silos. Hard to intercept.' },
+  emp: { name: 'EMP missile', cost: 800, radius: 48, key: '7', hit: 0.5, burn: 0, kill: 0, popKill: 0, maul: 0, buildings: 'none', emp: 30, size: 1, tint: '#7fd3ff', blurb: 'Every building in a wide area stops working for 30 s: no posts, no air defence, no silos.' },
+  neutron: { name: 'Neutron bomb', cost: 2200, radius: 26, key: '8', hit: 0.5, burn: 0, kill: 4, popKill: 3, maul: 1, buildings: 'none', size: 1, tint: '#d8a0ff', blurb: 'Kills armies and people but leaves land and buildings standing, ready to be taken.' },
+  fire: { name: 'Firestorm', cost: 900, radius: 24, key: '9', hit: 0.6, burn: 0.55, kill: 1.5, popKill: 1, maul: 0.5, buildings: 'all', fallout: 0.35, size: 1, tint: '#ff7a2f', blurb: 'Burns more than half of a wide area. The ground cools quickly, so it can be resettled soon.' },
+  airdrop: { name: 'Paratroopers', cost: 700, radius: 5, key: '0', hit: 0.45, burn: 0, kill: 0, popKill: 0, maul: 0, buildings: 'none', size: 0, blurb: 'Drops the troops you would send in an attack behind enemy lines. If the plane is shot down, they are lost.' },
+  laser: { name: 'Orbital laser', cost: 3000, radius: 10, key: '', hit: 0, burn: 1, kill: 2, popKill: 1, maul: 0.8, buildings: 'all', flight: 0.4, fallout: 0.35, size: 1, tint: '#7dffea', blurb: 'Hits at the speed of light. Nothing can stop it.' },
+  mirv: { name: 'MIRV', cost: 12000, radius: 60, key: '', hit: 0.55, burn: 1, kill: 2, popKill: 1.5, maul: 0.7, buildings: 'all', fallout: 1, size: 2, split: { into: 'atom', count: 8, spread: 58 }, blurb: 'Eight atomic warheads in one launch, spread over a whole region.' },
 }
+
+export const MILITARY = new Set<BuildingType>(['post', 'fortress', 'barracks', 'sam', 'silo', 'radar', 'arsenal', 'hq'])
+/** Weapons a test ban forbids. */
+export const NUKES = new Set<Weapon>(['atom', 'hydrogen', 'fire', 'laser', 'mirv', 'neutron'])
+
+/** How many level-1 buildings one of this level is worth. */
+export const levelPower = (level: number) => 1 + (level - 1) * B.LEVEL_POWER
 
 export const buildingCost = (type: BuildingType, owned: number) => Math.round(BUILDINGS[type].base * BUILDINGS[type].growth ** owned)
 

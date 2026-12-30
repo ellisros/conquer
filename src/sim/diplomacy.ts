@@ -1,6 +1,8 @@
-import { retreat, type ActionResult } from './attacks'
+import type { World } from '../world/types'
+import { retreat, startAttack, type ActionResult } from './attacks'
 import { B } from './balance'
 import { pushEvent } from './events'
+import { borders, hasRule } from './nation'
 import { draw } from './rng'
 import type { GameState } from './types'
 
@@ -34,6 +36,7 @@ export function peaceWill(s: GameState, from: number, to: number): number {
   if (s.attacks.some((x) => x.attacker === from && x.target === to)) will -= 0.35
   else if (d.hitBy === from && s.time - d.hitAt < 60) will -= 0.25
   if (d.betrayedBy === from) will -= 0.5
+  if (a.isPlayer) will += d.opinion / 180
   const temper = { warlord: -0.25, opportunist: -0.1, builder: 0.1, trader: 0.2, turtle: 0.25 }[d.persona]
   return Math.max(0, Math.min(0.95, will + temper))
 }
@@ -42,6 +45,7 @@ export function peaceWill(s: GameState, from: number, to: number): number {
 export function proposePeace(s: GameState, from: number, to: number): ActionResult & { accepted?: boolean } {
   const d = s.empires[to]
   if (s.over || !d?.alive || to === from) return { ok: false, reason: 'Nobody to make peace with' }
+  if (hasRule(s, 'noPeace')) return { ok: false, reason: 'No treaties in this match' }
   const now = s.time
   const ask = s.asks.find((q) => q.from === from && q.to === to)
   if (ask && now - ask.t < B.PACT_RETRY) return { ok: false, reason: `${d.name} won't hear you again for ${Math.ceil(B.PACT_RETRY - (now - ask.t))} s` }
@@ -76,7 +80,71 @@ export function breakPact(s: GameState, by: number, other: number) {
   if (!p) return
   s.pacts = s.pacts.filter((x) => x !== p)
   s.empires[other].betrayedBy = by
+  // The whole world hears about it when the player does this; a broken alliance is worse.
+  if (s.empires[by].isPlayer) for (const e of s.empires) e.opinion = Math.max(-100, e.opinion - (e.id === other ? 60 : p.ally ? 20 : 8))
   pushEvent(s, 'betrayal', by, other)
+}
+
+/** How likely a country is to turn its treaty with the player into an alliance. */
+export function allyWill(s: GameState, from: number, to: number): number {
+  const d = s.empires[to]
+  if (!pactWith(s, from, to) || d.opinion < B.ALLY_OPINION) return 0
+  const ratio = s.empires[from].troops / Math.max(10, d.troops)
+  return Math.max(0, Math.min(0.95, 0.2 + d.opinion / 110 + Math.min(0.25, (ratio - 0.7) * 0.3) + { warlord: -0.15, opportunist: -0.05, builder: 0.1, trader: 0.15, turtle: 0.1 }[d.persona]))
+}
+
+export function proposeAlliance(s: GameState, from: number, to: number): ActionResult & { accepted?: boolean } {
+  const p = pactWith(s, from, to), d = s.empires[to]
+  if (!p) return { ok: false, reason: 'Sign a peace treaty first' }
+  if (p.ally) return { ok: false, reason: 'You are already allies' }
+  if (d.opinion < B.ALLY_OPINION) return { ok: false, reason: `${d.name} doesn't know you well enough: send gifts first` }
+  const ask = s.asks.find((q) => q.from === from && q.to === to)
+  if (ask && s.time - ask.t < B.PACT_RETRY) return { ok: false, reason: `${d.name} won't hear you again for ${Math.ceil(B.PACT_RETRY - (s.time - ask.t))} s` }
+  if (ask) ask.t = s.time; else s.asks.push({ from, to, t: s.time })
+  const accepted = draw(s) < allyWill(s, from, to)
+  if (accepted) { p.ally = true; p.until = s.time + B.ALLY_TIME; pushEvent(s, 'ally', from, to, B.ALLY_TIME) }
+  return { ok: true, accepted }
+}
+
+/** Presents buy goodwill: more for gifts that matter to the receiver. */
+export function gift(s: GameState, from: number, to: number, kind: 'gold' | 'troops', amount: number): ActionResult {
+  const e = s.empires[from], d = s.empires[to]
+  amount = Math.floor(Math.min(amount, e[kind]))
+  if (s.over || !d?.alive || from === to) return { ok: false, reason: 'Nobody to give to' }
+  if (amount < 10) return { ok: false, reason: `Not enough ${kind}` }
+  e[kind] -= amount; d[kind] += amount
+  if (kind === 'troops') { e.pop -= amount; d.pop += amount }
+  const worth = amount / Math.max(100, kind === 'gold' ? 150 + d.income * 40 : d.troops * 0.5)
+  d.opinion = Math.min(100, d.opinion + Math.min(40, 4 + worth * 25))
+  pushEvent(s, 'aid', from, to, amount)
+  return { ok: true }
+}
+
+/** Your money or your land: only frightened countries pay, and they remember. */
+export function demandTribute(s: GameState, from: number, to: number): ActionResult & { paid?: number } {
+  const e = s.empires[from], d = s.empires[to]
+  if (s.over || !d?.alive || from === to) return { ok: false, reason: 'Nobody to threaten' }
+  if ((e.opsAt[`tribute${to}`] ?? 0) > s.time) return { ok: false, reason: `Give them ${Math.ceil(e.opsAt[`tribute${to}`] - s.time)} s to recover first` }
+  e.opsAt[`tribute${to}`] = s.time + 90
+  const ratio = (e.troops + e.away) / Math.max(10, d.troops + d.away)
+  d.opinion = Math.max(-100, d.opinion - 20)
+  if (draw(s) > Math.min(0.9, (ratio - 1.5) * 0.35)) return { ok: true, paid: 0 }
+  const paid = Math.round(d.gold * 0.3)
+  d.gold -= paid; e.gold += paid
+  return { ok: true, paid }
+}
+
+/** Every ally that borders the target joins in. Returns how many marched. */
+export function callAllies(s: GameState, w: World, id: number, target: number): number {
+  let n = 0
+  for (const p of s.pacts) {
+    if (!p.ally || (p.a !== id && p.b !== id)) continue
+    const f = s.empires[p.a === id ? p.b : p.a]
+    if (f.id === target || !f.alive || f.isPlayer || f.troops < 60 || !borders(s, w, f, target)) continue
+    const t = s.empires[target]
+    if (startAttack(s, w, f.id, target, f.troops * 0.45, t.sx / t.pixels, t.sy / t.pixels).ok) { n++; f.opinion -= 6 }
+  }
+  return n
 }
 
 export function stepDiplomacy(s: GameState) {

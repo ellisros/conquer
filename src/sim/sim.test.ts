@@ -9,7 +9,8 @@ import { acceptOffer, atPeace, breakPact, peaceWill, proposePeace, stepDiplomacy
 import { launchMissile } from './missiles'
 import { collapsePockets } from './pockets'
 import { B, captureRate } from './balance'
-import { canPlace, placeBuilding } from './buildings'
+import { canPlace, placeBuilding, reindexBuildings } from './buildings'
+import { refreshMods } from './nation'
 import { deserialize, serialize } from './save'
 import { createGame, spawnPlayer } from './state'
 import { step } from './step'
@@ -30,8 +31,9 @@ function duel(world = flatWorld(), split = 100, gap = 0): GameState {
   const s = createGame(world, cfg())
   for (let p = 0; p < s.owner.length; p++) setOwner(s, world, p, 0)
   s.buildings = []
-  s.empires.forEach((e) => { e.counts = { city: 0, factory: 0, port: 0, post: 0, barracks: 0, sam: 0, silo: 0 } })
-  s.postsBy = s.empires.map(() => [])
+  s.empires.forEach((e) => { e.trait = ''; e.policies = [] })
+  reindexBuildings(s)
+  s.empires.forEach((e) => refreshMods(s, e))
   for (let y = 0; y < world.h; y++) for (let x = 0; x < world.w; x++) {
     const p = y * world.w + x
     if (!world.land[p]) continue
@@ -115,6 +117,7 @@ describe('pixel warfare', () => {
   it('attackers run dry and a retreat returns troops', () => {
     const s = duel(world)
     s.empires[1].troops = 50000
+    s.empires[1].thinkAt = Infinity // or it would win the match before the attack is spent
     startAttack(s, world, 0, 1, 300)
     for (let i = 0; i < 400 && s.attacks.length; i++) step(s, world)
     expect(s.attacks.length).toBe(0)
@@ -196,7 +199,7 @@ describe('buildings', () => {
       if ((x >= 40 && x < 100) || (x >= 250 && x < 290)) setOwner(s, world, y * 400 + x, x < 100 ? 1 : 2)
     }
     s.buildings = []
-    s.empires.forEach((e) => { e.counts = { city: 0, factory: 0, port: 0, post: 0, barracks: 0, sam: 0, silo: 0 } })
+    reindexBuildings(s)
     expect(placeBuilding(s, world, 0, 'port', 99, 100, true).ok).toBe(true)
     expect(placeBuilding(s, world, 1, 'port', 250, 100, true).ok).toBe(true)
     let sailed = false
@@ -264,7 +267,7 @@ describe('spawning and growth shape', () => {
     const world = flatWorld(400, 300)
     const s = createGame(world, cfg({ startX: -1, startY: -1, aiCount: 3 }))
     expect(s.empires[0].pixels).toBe(0)
-    expect(s.empires[0].name).toBe('You')
+    expect(s.empires[0].name).toBe('Tester')
     expect(spawnPlayer(s, world, 200, 150)).toBe(true)
     const r = B.START_RADIUS + 1
     expect(s.empires[0].pixels).toBeGreaterThan(Math.PI * r * r * 0.8)
@@ -513,7 +516,7 @@ describe('barracks', () => {
       const s = duel(world)
       s.empires.forEach((e) => { e.thinkAt = Infinity })
       s.empires[0].troops = 0
-      s.empires[0].counts.barracks = n
+      for (let i = 0; i < n; i++) expect(placeBuilding(s, world, 0, 'barracks', 20 + i * 20, 80, true).ok).toBe(true)
       for (let i = 0; i < 50; i++) step(s, world)
       return s.empires[0].troops
     }

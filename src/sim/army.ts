@@ -6,7 +6,7 @@ import type { Empire, GameState } from './types'
 export function hireOffer(e: Empire): { troops: number; cost: number } {
   const room = Math.max(0, e.pop * B.HIRE_CEILING - e.troops - e.away)
   const troops = Math.floor(Math.min(room, e.pop * B.HIRE_BATCH))
-  return { troops, cost: Math.ceil(troops * B.HIRE_PRICE) }
+  return { troops, cost: Math.ceil(troops * B.HIRE_PRICE * e.mods.hire) }
 }
 
 export function hire(s: GameState, id: number): ActionResult {

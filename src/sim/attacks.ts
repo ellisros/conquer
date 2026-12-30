@@ -1,5 +1,6 @@
 import type { World } from '../world/types'
-import { AI, B, captureRate } from './balance'
+import { AI, B, captureRate, levelPower } from './balance'
+import { rangeOf } from './buildings'
 import { pactWith } from './diplomacy'
 import { pushEvent } from './events'
 import { MinHeap } from './path'
@@ -80,20 +81,27 @@ export function retreat(s: GameState, id: number) {
   s.attacks.splice(k, 1)
 }
 
+/** no post reaches further than this, squared: skips the exact range for far ones */
+const FAR2 = 180 * 180
+
 function postMultiplier(s: GameState, target: number, x: number, y: number): number {
   const posts = s.postsBy[target]
   if (!posts?.length) return 1
   let bonus = 0
-  const r2 = B.POST_RADIUS * B.POST_RADIUS
-  for (const p of posts) if ((p.x - x) ** 2 + (p.y - y) ** 2 <= r2) bonus += B.POST_DEFENCE
-  return 1 + Math.min(B.POST_DEFENCE_MAX, bonus)
+  const str = s.empires[target].mods.post
+  for (const p of posts) {
+    const d2 = (p.x - x) ** 2 + (p.y - y) ** 2
+    if (d2 > FAR2 || p.off > s.time) continue
+    if (d2 <= rangeOf(s, target, p.type, p.level) ** 2) bonus += (p.type === 'fortress' ? B.FORTRESS_DEFENCE : B.POST_DEFENCE) * levelPower(p.level) * str
+  }
+  return 1 + Math.min(B.POST_DEFENCE_MAX * str, bonus)
 }
 
 function alertPosts(s: GameState, defender: number, x: number, y: number) {
   const posts = s.postsBy[defender]
   if (!posts?.length) return
-  const r2 = (B.POST_RADIUS * 1.6) ** 2
-  for (const p of posts) if ((p.x - x) ** 2 + (p.y - y) ** 2 <= r2) { p.threatT = s.time; p.threatX = x; p.threatY = y }
+  const r2 = (rangeOf(s, defender, 'post') * 1.6) ** 2
+  for (const p of posts) if (p.type === 'post' && (p.x - x) ** 2 + (p.y - y) ** 2 <= r2) { p.threatT = s.time; p.threatX = x; p.threatY = y }
 }
 
 function nextPixel(s: GameState, w: World, a: Attack): number {
@@ -126,7 +134,7 @@ function stepAttack(s: GameState, w: World, a: Attack, dt: number): boolean {
   const e = s.empires[a.attacker]
   const def = a.target >= 0 ? s.empires[a.target] : null
   if (def && !def.alive) return false
-  a.acc += captureRate(a.troops, !!def, a.queued!.size) * (1 + e.railBoost) * dt
+  a.acc += captureRate(a.troops, !!def, a.queued!.size) * (1 + e.railBoost) * (def ? e.mods.speed : e.mods.speed + e.mods.settle - 1) * dt
   const tv = targetVal(a)
   let n = Math.floor(a.acc)
   a.acc -= n
@@ -136,13 +144,16 @@ function stepAttack(s: GameState, w: World, a: Attack, dt: number): boolean {
     const x = p % w.w, y = (p / w.w) | 0
     let cost = B.NEUTRAL_COST
     if (def) {
-      cost = (B.ENEMY_COST + (def.troops / Math.max(1, def.pixels)) * B.DENSITY_COST) * postMultiplier(s, a.target, x, y)
+      cost = (B.ENEMY_COST + (def.troops / Math.max(1, def.pixels)) * B.DENSITY_COST) * postMultiplier(s, a.target, x, y) * e.mods.cost * def.mods.guard
       if (def.isPlayer && !e.isPlayer) cost *= AI[s.config.difficulty].playerDefence
       // Soldiers are people: battle deaths come out of both populations.
-      const killed = Math.min(def.troops, cost * B.KILL_RATIO)
+      const killed = Math.min(def.troops, (cost / (e.mods.cost * def.mods.guard)) * B.KILL_RATIO * e.mods.kill)
       def.troops -= killed
       def.pop = Math.max(0, def.pop - killed)
-      e.pop = Math.max(0, e.pop - cost)
+      // Field hospitals send some of the fallen home alive.
+      const saved = cost * Math.min(0.6, e.mods.heal)
+      e.troops += saved
+      e.pop = Math.max(0, e.pop - cost + saved)
       alertPosts(s, a.target, x, y)
     }
     // Into unclaimed land the "cost" are settlers: they leave the army but stay in the population.
