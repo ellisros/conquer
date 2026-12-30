@@ -16,6 +16,7 @@
   --color-mute: #8b90a3;
 }
 
+html { color-scheme: dark; scrollbar-width: thin; scrollbar-color: #4a4e63 transparent; }
 html, body, #root { height: 100%; margin: 0; background: var(--color-ink); color: #fff; overflow: hidden; }
 body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; touch-action: none; }
 canvas { display: block; touch-action: none; }
@@ -43,6 +44,7 @@ canvas { display: block; touch-action: none; }
   .dock-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   .dock-btn[data-on="true"] { background: var(--color-gold-dim); border-color: var(--color-gold); color: var(--color-gold); }
   .pill { display: inline-flex; align-items: center; gap: 0.4rem; border-radius: 999px; padding: 0.3rem 0.7rem; font-size: 0.72rem; font-weight: 800; background: rgb(22 23 31 / 0.92); border: 1px solid rgb(163 156 255 / 0.4); box-shadow: 0 4px 14px rgb(0 0 0 / 0.3); }
+  .pill[data-on="true"] { border-color: var(--color-gold); }
   .pill-bad { border-color: rgb(229 72 77 / 0.6); background: rgb(60 16 20 / 0.88); }
   .tip { pointer-events: none; position: absolute; z-index: 30; display: none; border-radius: 8px; border: 1px solid rgb(255 255 255 / 0.1); background: #15161d; padding: 0.7rem; box-shadow: 0 10px 30px rgb(0 0 0 / 0.5); }
   .goal-done { background: rgb(61 220 151 / 0.1); animation: goal-done .6s ease-out; }

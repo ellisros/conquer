@@ -199,11 +199,11 @@ export const MODES: Mode[] = [
   { id: 'blitz', name: 'Blitz', text: 'First to 20% of the land.', share: 0.2 },
   { id: 'domination', name: 'Domination', text: 'Hold 65% of the land.', share: 0.65 },
   { id: 'timed', name: 'Ten minutes', text: 'Largest country after 10 minutes wins.', limit: 600 },
-  { id: 'hill', name: 'King of the hill', text: 'Hold most of the marked zone for 90 seconds in total.', share: 0.6 },
+  { id: 'hill', name: 'King of the hill', text: 'Hold most of the marked zone for two minutes in total.', share: 0.6 },
   { id: 'survival', name: 'Survival', text: 'Every rival wants you gone. Stay alive for 12 minutes.', limit: 720 },
   { id: 'kingslayer', name: 'Kingslayer', text: 'Destroy 12 countries before anyone else does.', share: 0.6 },
 ]
-export const HILL_TIME = 90
+export const HILL_TIME = 120
 export const KINGSLAYER_KILLS = 12
 
 export interface Scenario { id: string; name: string; text: string; config: Partial<MatchConfig> }

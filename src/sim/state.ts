@@ -1,6 +1,6 @@
 import type { World } from '../world/types'
 import { AI, B, PERSONA } from './balance'
-import { POLICIES, TRAITS } from './content'
+import { TRAITS } from './content'
 import { firstHappening } from './happenings'
 import { baseMods } from './mods'
 import { placeHill } from './modes'
@@ -159,7 +159,7 @@ export function createGame(world: World, config: MatchConfig): GameState {
   const s: GameState = {
     worldId: world.id, config, time: 0, rng: (config.seed * 2654435761) >>> 0, nextId: 1, nextSeq: 1,
     owner: new Uint8Array(n), edgePos: new Int32Array(n).fill(-1),
-    empires: [], attacks: [], buildings: [], postsBy: [], bgrid: new Map(), byId: new Map(), byType: perType(() => []), rails: [], ships: [], boats: [], pacts: [], missiles: [], craters: [], offers: [], asks: [], goals: [], goalsDone: 0, landCount: world.landCount, nextHappening: firstHappening(), embargo: [], hill: null, history: [], events: [], fx: [], changed: [], fullRepaint: true,
+    empires: [], attacks: [], buildings: [], postsBy: [], bgrid: new Map(), byId: new Map(), byType: perType(() => []), rails: [], ships: [], boats: [], pacts: [], missiles: [], craters: [], offers: [], asks: [], goals: [], goalsDone: 0, goalNext: [0, 0], landCount: world.landCount, nextHappening: firstHappening(), embargo: [], hill: null, history: [], events: [], fx: [], changed: [], fullRepaint: true,
     over: false, winner: -1,
   }
   // startX < 0: the player picks a spot on the map before the clock starts (see spawnPlayer).
@@ -187,7 +187,6 @@ export function createGame(world: World, config: MatchConfig): GameState {
     if (!player) e.armyShare = PERSONA[e.persona].army
     s.empires.push(e)
     if (!player) {
-      e.policies = [POLICIES[Math.floor(draw(s) * POLICIES.length)].id]
       e.incomeMul = AI[prof].incomeMul; e.armyMul = AI[prof].armyMul
       e.thinkAt = 0.5 + draw(s) * AI[prof].interval
     }

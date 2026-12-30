@@ -1,4 +1,9 @@
 import { B, WEAPON_INFO } from '../sim/balance'
+import { HILL_TIME } from '../sim/content'
+import { rangeOf } from '../sim/buildings'
+import { blastRadius } from '../sim/missiles'
+import { display, onDisplay } from '../game/display'
+import { GLYPHS } from './glyphs'
 import type { BuildingType, GameState, Weapon } from '../sim/types'
 import { sound } from '../audio/sound'
 import { fmt } from '../ui/format'
@@ -26,7 +31,8 @@ export interface Scene {
   tint?: (id: number) => [number, number, number] | null
 }
 
-export type MapMode = 'countries' | 'relations' | 'strength' | 'terrain'
+export const MAP_MODES = ['countries', 'relations', 'strength', 'wealth', 'science', 'traits', 'terrain'] as const
+export type MapMode = (typeof MAP_MODES)[number]
 
 export interface ViewHandlers {
   onHover?: (x: number, y: number, clientX: number, clientY: number) => void
@@ -55,6 +61,7 @@ export class PixelView {
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches
   private icons = new Map<string, HTMLCanvasElement>()
   private raf = 0
+  private lastFrame = 0
   private minK = 1
   private targetK = 1
   private anchor = { x: 0, y: 0 }
@@ -72,7 +79,7 @@ export class PixelView {
   private shots: Shot[] = []
   private booms: Boom[] = []
   /** warhead detonations: w = weapon index (0 strike, 1 atom, 2 hydrogen) */
-  private blasts: { x: number; y: number; r: number; t0: number; w: number }[] = []
+  private blasts: { x: number; y: number; r: number; t0: number; w: number; tint?: string }[] = []
   private shake = { t0: 0, mag: 0 }
   /** sim time interpolation, so missiles glide between 10 Hz sim steps */
   private clock = { t: 0, wall: 0, rate: 1 }
@@ -98,6 +105,7 @@ export class PixelView {
 
     this.ro = new ResizeObserver(() => this.resize())
     this.ro.observe(canvas)
+    this.cleanup.push(onDisplay(() => this.resize()))
     this.resize(true)
     this.bind()
     this.raf = requestAnimationFrame(this.frame)
@@ -153,7 +161,7 @@ export class PixelView {
 
   private resize(initial = false) {
     const r = this.canvas.getBoundingClientRect()
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2)
+    this.dpr = Math.max(0.35, Math.min(window.devicePixelRatio || 1, 2) * display.scale)
     this.cw = Math.max(1, r.width); this.ch = Math.max(1, r.height)
     this.canvas.width = Math.round(this.cw * this.dpr)
     this.canvas.height = Math.round(this.ch * this.dpr)
@@ -338,6 +346,7 @@ export class PixelView {
   }
 
   private drawLabels(st: GameState, now: number) {
+    if (!display.labels) return
     if (now - this.labelsAt > 600) { this.computeLabels(); this.labelsAt = now }
     const { ctx, view } = this
     const k = view.k
@@ -361,7 +370,7 @@ export class PixelView {
     const taken: [number, number, number, number][] = []
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'
     for (const c of cands) {
-      const troops = c.fs >= 10
+      const troops = display.troops && c.fs >= 10
       const hw = (0.6 * c.e.name.length * c.fs) / 2 + 2, hh = c.fs * (troops ? 0.95 : 0.6)
       const box: [number, number, number, number] = [c.x - hw, c.y - hh, c.x + hw, c.y + hh]
       if (taken.some((t) => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1])) continue
@@ -435,6 +444,9 @@ export class PixelView {
 
   private frame = (nowMs: number) => {
     this.raf = requestAnimationFrame(this.frame)
+    // A few ms of slack: rAF timestamps jitter around the display's own interval.
+    if (display.fps && nowMs - this.lastFrame < 1000 / display.fps - 4) return
+    this.lastFrame = nowMs
     if (this.drift) {
       const t = (nowMs - this.t0) / 1000
       const { w, h } = this.scene.world
@@ -473,16 +485,19 @@ export class PixelView {
     const me = this.scene.playerId
     for (const f of st.fx) {
       if (f.k === 'shot') { if (this.shots.length < 120) this.shots.push({ x0: f.x0, y0: f.y0, x1: f.x1, y1: f.y1, t0: now + Math.random() * 180, color: st.empires[f.c].color }) }
-      else if (f.k === 'gold') { if ((f.c === me || f.p === me) && this.floaters.length < 40) this.floaters.push({ x: f.x, y: f.y, t0: now, text: `+${f.c === me ? f.n : Math.round(f.n * B.TRADE_PARTNER_SHARE)}`, color: '#f2c14e', big: false }) }
+      else if (f.k === 'gold') { if (display.floaters && (f.c === me || f.p === me) && this.floaters.length < 40) this.floaters.push({ x: f.x, y: f.y, t0: now, text: `+${f.c === me ? f.n : Math.round(f.n * B.TRADE_PARTNER_SHARE)}`, color: '#f2c14e', big: false }) }
       else if (f.k === 'annex') {
         if (f.n < 25) continue
         this.rings.push({ x: f.x, y: f.y, r0: Math.sqrt(f.n / Math.PI), t0: now, dur: 900, color: st.empires[f.c].color })
         if (f.c === me || this.view.k > 1.2) this.floaters.push({ x: f.x, y: f.y, t0: now, text: `+${fmt(f.n)} px`, color: f.c === me ? '#bff7ff' : '#fff', big: f.c === me })
       } else if (f.k === 'blast') {
-        this.blasts.push({ x: f.x, y: f.y, r: f.r, t0: now, w: f.w })
+        this.blasts.push({ x: f.x, y: f.y, r: f.r, t0: now, w: f.w, tint: f.tint })
         const sx = this.view.x + f.x * this.view.k, sy = this.view.y + f.y * this.view.k
         const near = sx > -200 && sy > -200 && sx < this.cw + 200 && sy < this.ch + 200
         if (near) { sound.play(f.w ? 'nuke' : 'boom'); this.shake = { t0: now, mag: [3, 9, 18][f.w] } }
+      } else if (f.k === 'level') {
+        this.rings.push({ x: f.x, y: f.y, r0: 3, t0: now, dur: 700, color: '#f2c14e' })
+        if (f.c === me) this.floaters.push({ x: f.x, y: f.y, t0: now, text: 'Level up', color: '#f2c14e', big: false })
       } else if (f.k === 'intercept') {
         this.rings.push({ x: f.x, y: f.y, r0: 2, t0: now, dur: 600, color: '#ffffff' })
         this.rings.push({ x: f.x, y: f.y, r0: 1, t0: now + 90, dur: 500, color: '#7fd3ff' })
@@ -500,7 +515,7 @@ export class PixelView {
     const { state } = this.scene
     const k = view.k
     const st = (now - this.shake.t0) / 700
-    const mag = st < 1 ? this.shake.mag * (1 - st) ** 2 : 0
+    const mag = display.shake && st < 1 ? this.shake.mag * (1 - st) ** 2 : 0
     const ox = mag ? (Math.random() - 0.5) * mag : 0, oy = mag ? (Math.random() - 0.5) * mag : 0
     ctx.setTransform(this.dpr, 0, 0, this.dpr, ox * this.dpr, oy * this.dpr)
     if (mag) { ctx.fillStyle = '#1d4c7c'; ctx.fillRect(-20, -20, this.cw + 40, this.ch + 40) }
@@ -510,7 +525,7 @@ export class PixelView {
       ctx.fillText('The map needs WebGL 2. Turn on hardware acceleration or try another browser.', this.cw / 2, this.ch / 2)
       return
     }
-    this.map.render(now, view, this.cw, this.ch, this.dpr, !this.calm)
+    this.map.render(now, view, this.cw, this.ch, this.dpr, !this.calm && display.sparkle)
     ctx.imageSmoothingEnabled = false
     ctx.drawImage(this.map.canvas, 0, 0, this.cw, this.ch)
     ctx.imageSmoothingEnabled = true
@@ -526,6 +541,7 @@ export class PixelView {
     ctx.restore()
 
     this.drawCraters(state, now)
+    this.drawHill(state, now)
     this.drawRings(now)
     this.drawShips(state)
     this.drawBoats(state)
@@ -602,12 +618,30 @@ export class PixelView {
 
   private drawPostRadius(st: GameState) {
     const sel = st.byId.get(this.scene.selectedBuilding)
-    const R = (t?: BuildingType) => (t === 'post' ? B.POST_RADIUS : t === 'sam' ? B.SAM_RADIUS : 0)
+    const me = this.scene.playerId
     const pl = this.scene.placing
-    if (sel && R(sel.type)) this.radius(sel.x + 0.5, sel.y + 0.5, st.empires[sel.owner].color, R(sel.type))
-    if (pl && R(pl.type) && pl.x >= 0) this.radius(pl.x + 0.5, pl.y + 0.5, pl.ok ? '#6bff9a' : '#ff6b6b', R(pl.type))
-    // While placing air defence, show the cover your existing sites give.
-    if (pl?.type === 'sam') for (const b of st.byType.sam) if (b.owner === this.scene.playerId) this.radius(b.x + 0.5, b.y + 0.5, '#7fd3ff', B.SAM_RADIUS)
+    if (sel && rangeOf(st, sel.owner, sel.type)) this.radius(sel.x + 0.5, sel.y + 0.5, st.empires[sel.owner].color, rangeOf(st, sel.owner, sel.type, sel.level))
+    if (!pl || !rangeOf(st, me, pl.type)) return
+    if (pl.x >= 0) this.radius(pl.x + 0.5, pl.y + 0.5, pl.ok ? '#6bff9a' : '#ff6b6b', rangeOf(st, me, pl.type))
+    // Show the cover your existing sites of this kind give.
+    for (const b of st.byType[pl.type]) if (b.owner === me) this.radius(b.x + 0.5, b.y + 0.5, '#7fd3ff', rangeOf(st, me, b.type, b.level))
+  }
+
+  /** King of the hill: the zone, its holder's colour, and how far the leader's clock has run. */
+  private drawHill(st: GameState, now: number) {
+    const h = st.hill
+    if (!h) return
+    const { ctx, view } = this
+    const x = view.x + (h.x + 0.5) * view.k, y = view.y + (h.y + 0.5) * view.k, r = h.r * view.k
+    const color = h.by >= 0 ? st.empires[h.by].color : '#f2c14e'
+    ctx.fillStyle = color + '26'; ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 3
+    ctx.setLineDash([10, 7]); ctx.lineDashOffset = -now / 50
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.setLineDash([])
+    const held = h.by >= 0 ? h.held[h.by] ?? 0 : 0
+    if (held) { ctx.strokeStyle = color; ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(x, y, r + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, held / HILL_TIME)); ctx.stroke() }
+    ctx.font = `800 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+    const text = h.by >= 0 ? `${st.empires[h.by].name} · ${held}/${HILL_TIME} s` : 'The hill: nobody holds it'
+    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(10,14,24,0.85)'; ctx.strokeText(text, x, y - r - 18); ctx.fillStyle = '#fff'; ctx.fillText(text, x, y - r - 18)
   }
 
   private radius(x: number, y: number, color: string, R: number) {
@@ -675,10 +709,11 @@ export class PixelView {
   }
 
   private drawBuildings(st: GameState, now: number) {
+    if (!display.icons) return
     const { ctx, view } = this
     const k = view.k
     const icons = k >= 1.4
-    const sz = Math.max(9, Math.min(18, k * 3.2))
+    const sz = Math.max(9, Math.min(26, k * 3.2))
     for (const b of st.buildings) {
       const x = view.x + (b.x + 0.5) * k, y = view.y + (b.y + 0.5) * k
       if (x < -40 || y < -40 || x > this.cw + 40 || y > this.ch + 40) continue
@@ -699,7 +734,18 @@ export class PixelView {
         ctx.strokeStyle = e.color; ctx.globalAlpha = 1 - age / 0.9; ctx.lineWidth = 2
         ctx.beginPath(); ctx.arc(x, y, sz * 0.6 + age * sz * 1.2, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1
       }
-      if (pop > 0.05) this.badge(b.type, x, y, sz * pop, e.color, 1)
+      const off = b.off > st.time
+      if (pop > 0.05) this.badge(b.type, x, y, sz * pop, off ? '#5b6072' : e.color, off ? 0.45 : 1)
+      if (b.level > 1) {
+        // one gold pip per level above the first
+        const n = b.level - 1, d = Math.max(2, Math.round(sz * 0.17)), x0 = Math.round(x - (n * (d + 1) - 1) / 2), y0 = Math.round(y + sz * 0.62)
+        ctx.fillStyle = '#1a1408'; ctx.fillRect(x0 - 1, y0 - 1, n * (d + 1) + 1, d + 2)
+        ctx.fillStyle = '#f2c14e'; for (let i = 0; i < n; i++) ctx.fillRect(x0 + i * (d + 1), y0, d, d)
+      }
+      if (off && Math.floor(now / 250) % 3) {
+        ctx.strokeStyle = '#7fd3ff'; ctx.lineWidth = 2
+        ctx.beginPath(); ctx.moveTo(x + sz * 0.15, y - sz * 0.45); ctx.lineTo(x - sz * 0.15, y); ctx.lineTo(x + sz * 0.15, y); ctx.lineTo(x - sz * 0.15, y + sz * 0.45); ctx.stroke()
+      }
       if (b.id === this.scene.selectedBuilding) {
         ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2
         ctx.setLineDash([4, 3]); ctx.lineDashOffset = -now / 60
@@ -735,7 +781,16 @@ export class PixelView {
     ctx.beginPath(); ctx.arc(0, 0, s * 0.51, 0, Math.PI * 2); ctx.fill()
     ctx.fillStyle = '#2a2d38'; ctx.strokeStyle = '#2a2d38'
     const u = s / 10
-    if (type === 'city') {
+    const g = GLYPHS[type]
+    if (g) {
+      // Whole device pixels, so the art stays crisp.
+      const c = Math.max(1, Math.round((s * 0.72) / 9)), o = -Math.round((c * 9) / 2)
+      for (let j = 0; j < 9; j++) for (let i = 0; i < 9; i++) {
+        if (g[j][i] === '.') continue
+        ctx.fillStyle = g[j][i] === 'r' ? '#d9363c' : '#2a2d38'
+        ctx.fillRect(o + i * c, o + j * c, c, c)
+      }
+    } else if (type === 'city') {
       ctx.fillRect(-4 * u, -1 * u, 2.4 * u, 5 * u); ctx.fillRect(-1.2 * u, -4 * u, 2.6 * u, 8 * u); ctx.fillRect(1.8 * u, 0.5 * u, 2.4 * u, 3.5 * u)
     } else if (type === 'factory') {
       ctx.fillRect(-4 * u, 0, 8 * u, 4 * u); ctx.fillRect(-3.4 * u, -3.6 * u, 1.8 * u, 3.8 * u)
@@ -770,7 +825,7 @@ export class PixelView {
     const g = this.scene.placing
     if (!g || g.x < 0) return
     const { view } = this
-    const sz = Math.max(12, Math.min(18, view.k * 3.2))
+    const sz = Math.max(12, Math.min(26, view.k * 3.2))
     const x = view.x + (g.x + 0.5) * view.k, y = view.y + (g.y + 0.5) * view.k
     this.badge(g.type, x, y, sz, g.ok ? '#3ddc97' : '#e5484d', 0.85)
   }
@@ -821,11 +876,12 @@ export class PixelView {
       const d = Math.hypot(m.x1 - m.x0, m.y1 - m.y0)
       const lift = Math.min(160, d * 0.35)
       const at = (q: number): [number, number] => [view.x + (m.x0 + (m.x1 - m.x0) * q + 0.5) * view.k, view.y + (m.y0 + (m.y1 - m.y0) * q + 0.5) * view.k - Math.sin(q * Math.PI) * lift * view.k]
-      const big = m.weapon !== 'strike'
+      if (u <= 0 && t < m.t0) continue // a later warhead of the same launch
+      const big = WEAPON_INFO[m.weapon].size > 0 || m.weapon === 'airdrop'
       const color = st.empires[m.owner].color
       // target marker
       const tx = view.x + (m.x1 + 0.5) * view.k, ty = view.y + (m.y1 + 0.5) * view.k
-      const rr = Math.max(6, WEAPON_INFO[m.weapon].radius * view.k)
+      const rr = Math.max(6, blastRadius(st, m.owner, m.weapon) * view.k)
       const danger = st.owner[m.y1 * this.scene.world.w + m.x1] === me + 1
       ctx.strokeStyle = danger ? '#ff4d4d' : 'rgba(255,255,255,0.7)'; ctx.lineWidth = danger ? 2 : 1.2
       ctx.globalAlpha = 0.5 + 0.5 * Math.abs(Math.sin(now / (danger ? 120 : 250)))
@@ -833,6 +889,13 @@ export class PixelView {
       ctx.beginPath(); ctx.arc(tx, ty, rr, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([])
       ctx.beginPath(); ctx.moveTo(tx - 5, ty); ctx.lineTo(tx + 5, ty); ctx.moveTo(tx, ty - 5); ctx.lineTo(tx, ty + 5); ctx.stroke()
       ctx.globalAlpha = 1
+      if (m.weapon === 'laser') {
+        // a beam from the sky, widening until it burns through
+        const g = ctx.createLinearGradient(tx - 14, 0, tx + 14, 0)
+        g.addColorStop(0, 'rgba(125,255,234,0)'); g.addColorStop(0.5, `rgba(235,255,252,${0.4 + u * 0.6})`); g.addColorStop(1, 'rgba(125,255,234,0)')
+        ctx.fillStyle = g; ctx.fillRect(tx - 14, 0, 28, ty)
+        continue
+      }
       // trail
       ctx.lineCap = 'round'
       for (let i = 0; i < 18; i++) {
@@ -846,6 +909,16 @@ export class PixelView {
       }
       ctx.globalAlpha = 1
       const [hx, hy] = at(u)
+      if (m.weapon === 'airdrop') {
+        // transport plane, nose toward the target
+        const [px, py] = at(Math.max(0, u - 0.02))
+        ctx.save(); ctx.translate(hx, hy); ctx.rotate(Math.atan2(hy - py, hx - px))
+        ctx.fillStyle = color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2
+        ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(3, 2); ctx.lineTo(-1, 9); ctx.lineTo(-4, 9); ctx.lineTo(-2, 2); ctx.lineTo(-7, 2); ctx.lineTo(-9, 4); ctx.lineTo(-10, 4)
+        ctx.lineTo(-9, 0); ctx.lineTo(-10, -4); ctx.lineTo(-9, -4); ctx.lineTo(-7, -2); ctx.lineTo(-2, -2); ctx.lineTo(-4, -9); ctx.lineTo(-1, -9); ctx.lineTo(3, -2); ctx.closePath()
+        ctx.fill(); ctx.stroke(); ctx.restore()
+        continue
+      }
       ctx.fillStyle = color; ctx.beginPath(); ctx.arc(hx, hy, big ? 4.5 : 3, 0, Math.PI * 2); ctx.fill()
       ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hx, hy, big ? 2.2 : 1.4, 0, Math.PI * 2); ctx.fill()
     }
@@ -859,9 +932,21 @@ export class PixelView {
       const t = (now - b.t0) / 2600
       const x = view.x + (b.x + 0.5) * view.k, y = view.y + (b.y + 0.5) * view.k
       const r = Math.max(5, b.r * view.k)
-      if (b.w && t < 0.06) {
+      if (display.flash && b.w && t < 0.06) {
         ctx.globalAlpha = (1 - t / 0.06) * (b.w === 2 ? 0.75 : 0.4)
-        ctx.fillStyle = '#fffbe8'; ctx.fillRect(0, 0, this.cw, this.ch)
+        ctx.fillStyle = b.tint ?? '#fffbe8'; ctx.fillRect(0, 0, this.cw, this.ch)
+      }
+      if (b.tint) {
+        // energy weapons: a coloured burst with rings, no fireball or smoke
+        const q = Math.min(1, t / 0.5), R = r * (0.3 + 0.7 * (1 - (1 - q) ** 3)), fade = Math.max(0, 1 - t * 1.3)
+        const hex = (a: number) => b.tint + Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, '0')
+        const e = ctx.createRadialGradient(x, y, 0, x, y, R)
+        e.addColorStop(0, `rgba(255,255,255,${fade * 0.9})`); e.addColorStop(0.4, hex(fade * 0.6)); e.addColorStop(1, hex(0))
+        ctx.globalAlpha = 1; ctx.fillStyle = e; ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill()
+        ctx.strokeStyle = b.tint; ctx.lineWidth = 2.5
+        for (let i = 0; i < 3; i++) { ctx.globalAlpha = Math.max(0, fade * (1 - i * 0.28)); ctx.beginPath(); ctx.arc(x, y, Math.max(0, R * (1 - i * 0.24)), 0, Math.PI * 2); ctx.stroke() }
+        ctx.globalAlpha = 1
+        continue
       }
       const fire = Math.min(1, t / 0.12)
       const g = ctx.createRadialGradient(x, y, 0, x, y, r * (0.4 + fire * 0.75))
@@ -897,15 +982,16 @@ export class PixelView {
     ctx.setLineDash([4, 4])
     for (const b of st.byType.sam) {
       if (b.owner === this.scene.playerId) continue
-      const bx = view.x + (b.x + 0.5) * view.k, by = view.y + (b.y + 0.5) * view.k, R = B.SAM_RADIUS * view.k
+      const bx = view.x + (b.x + 0.5) * view.k, by = view.y + (b.y + 0.5) * view.k, R0 = rangeOf(st, b.owner, 'sam', b.level), R = R0 * view.k
+      if (b.off > st.time) continue
       if (bx < -R || by < -R || bx > this.cw + R || by > this.ch + R) continue
-      const covers = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 <= B.SAM_RADIUS ** 2
+      const covers = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 <= R0 ** 2
       ctx.strokeStyle = covers ? 'rgba(127,211,255,0.95)' : 'rgba(127,211,255,0.35)'; ctx.lineWidth = covers ? 2 : 1
       ctx.beginPath(); ctx.arc(bx, by, R, 0, Math.PI * 2); ctx.stroke()
     }
     ctx.setLineDash([])
     const x = view.x + (a.x + 0.5) * view.k, y = view.y + (a.y + 0.5) * view.k
-    const r = Math.max(6, WEAPON_INFO[a.weapon].radius * view.k)
+    const r = Math.max(6, blastRadius(st, this.scene.playerId, a.weapon) * view.k)
     ctx.fillStyle = 'rgba(255,80,60,0.16)'; ctx.strokeStyle = '#ff5a3c'; ctx.lineWidth = 2
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
     const s = 9 + Math.sin(now / 150) * 2
@@ -1026,7 +1112,7 @@ export class PixelView {
   /** Whole-world thumbnail with the current view outlined. */
   paintMinimap(ctx: CanvasRenderingContext2D, mw: number, mh: number) {
     const { w, h, land } = this.scene.world
-    const own = this.scene.state?.owner
+    const own = this.pal.length ? this.scene.state?.owner : undefined // no colours before the first frame
     const W = ctx.canvas.width, H = ctx.canvas.height
     if (this.mini?.width !== W || this.mini.height !== H) this.mini = ctx.createImageData(W, H)
     const px = new Uint32Array(this.mini.data.buffer)

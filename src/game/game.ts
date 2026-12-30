@@ -1,18 +1,23 @@
 import { sound } from '../audio/sound'
-import type { Scene } from '../render/pixelView'
+import { MAP_MODES, type MapMode, type Scene } from '../render/pixelView'
 import { hire, hireOffer } from '../sim/army'
 import { AI, B, PERSONA, RANKS, WEAPON_INFO } from '../sim/balance'
 import { boatLimit, launchBoat, ownMasses } from '../sim/boats'
-import { buildingAt, canPlace, demolish, placeBuilding } from '../sim/buildings'
-import { acceptOffer, atPeace, breakPact, declineOffer, pactWith, peaceWill, proposePeace } from '../sim/diplomacy'
+import { buildingAt, canPlace, demolish, placeBuilding, upgradeBuilding, upgradeCost } from '../sim/buildings'
+import { HAPPENINGS, KINGSLAYER_KILLS, OPS, TECHS } from '../sim/content'
+import { acceptOffer, allyWill, atPeace, breakPact, callAllies, declineOffer, demandTribute, gift, pactWith, peaceWill, proposeAlliance, proposePeace } from '../sim/diplomacy'
+import { modeOf } from '../sim/modes'
+import { fxLines } from '../sim/mods'
+import { runOp, startResearch, togglePolicy } from '../sim/nation'
 import { retreat, startAttack, type ActionResult } from '../sim/attacks'
 import { PLAYER_ID, createGame, needsSpawn, spawnPlayer } from '../sim/state'
 import { step } from '../sim/step'
 import { launchMissile, siloWait } from '../sim/missiles'
-import { WEAPONS, type Building, type BuildingType, type GameState, type MatchConfig, type Weapon } from '../sim/types'
+import { MAX_LEVEL, WEAPONS, type Auto, type Building, type BuildingType, type GameState, type MatchConfig, type Weapon } from '../sim/types'
 import type { World } from '../world/types'
 import { fmt } from '../ui/format'
-import { addCareer, career, due, unlock } from './achievements'
+import { addCareer, career, due, markWon, unlock, wonList } from './achievements'
+import { display } from './display'
 import { writeSave } from './saves'
 
 export const SPEEDS = [1, 2, 4, 8]
@@ -33,6 +38,7 @@ export class Game implements Scene {
   hover: { x: number; y: number } | null = null
   placing: { type: BuildingType; x: number; y: number; ok: boolean } | null = null
   aiming: { weapon: Weapon; x: number; y: number } | null = null
+  mapMode: MapMode = 'countries'
   /** bumps whenever React should re-render */
   version = 0
   toast: { id: number; text: string; tone: Tone } | null = null
@@ -42,6 +48,8 @@ export class Game implements Scene {
   banners: (Banner & { at: number })[] = []
   /** before the clock starts the player picks a starting spot */
   spawning: boolean
+  /** set by the screen: opens a tab of the nation panel */
+  onPanel: ((tab: 'spies' | 'research' | 'policies' | 'ministers' | 'nation') => void) | null = null
   /** set by the view so banners and the feed can move the camera */
   onFly: ((x: number, y: number) => void) | null = null
   private toastId = 0
@@ -57,6 +65,7 @@ export class Game implements Scene {
   private giants = new Set<number>()
   private killTimes: number[] = []
   private lastAch = 0
+  private lastTimeCall = 0
 
   constructor(public world: World, public state: GameState) {
     this.speed = state.config.speed
@@ -86,6 +95,8 @@ export class Game implements Scene {
       while (this.acc >= B.STEP && n++ < 400) { step(this.state, this.world); this.acc -= B.STEP }
       if (n >= 400) this.acc = 0
       this.scanEvents()
+      const limit = modeOf(this.state).limit
+      if (limit) for (const left of [60, 10]) if (this.state.time >= limit - left && this.lastTimeCall < limit - left) { this.lastTimeCall = limit - left; this.announce({ title: `${left} seconds left`, sub: modeOf(this.state).name, tone: 'info', icon: '⏱' }) }
       // Soft capture ticks while the player's land grows; pitch rises with the pace.
       const gain = this.player.pixels - this.lastPx
       if (gain > 0) sound.play('capture', Math.min(1, gain / (150 * this.speed)))
@@ -152,7 +163,7 @@ export class Game implements Scene {
           else if (e.b === me) { sound.play('alert'); this.say(`${nm(e.a)} is sending ${fmt(e.n)} troops by sea!`, 'bad'); this.log(`Boat from ${nm(e.a)} heading your way`, 'bad') }
           break
         case 'landed':
-          if (e.a === me) { sound.play('land'); this.log(e.b >= 0 ? `Troops landed on ${nm(e.b)}'s coast` : 'Troops landed on a new shore', 'good', at); this.achieve('admiral') }
+          if (e.a === me) { sound.play('land'); this.log(e.b >= 0 ? `Troops landed on ${nm(e.b)}'s coast` : 'Troops landed on a new shore', 'good', at); if (this.player.landings) this.achieve('admiral') }
           else if (e.b === me) { sound.play('alert'); this.log(`${nm(e.a)} landed ${fmt(e.n)} troops on your coast`, 'bad', at) }
           break
         case 'goal':
@@ -186,11 +197,12 @@ export class Game implements Scene {
           break
         case 'launch': {
           const wn = WEAPON_INFO[WEAPONS[e.n]].name
-          if (e.a === me) { sound.play('launch'); this.bump(['strikes', 'atoms', 'hydrogens'][e.n]); addCareer('launches') }
+          if (e.a === me) { sound.play('launch'); this.bump(['strikes', 'atoms', 'hydrogens'][e.n] ?? WEAPONS[e.n]); addCareer('launches') }
           else if (e.b === me) {
             sound.play('siren')
-            this.announce({ title: `Incoming ${wn.toLowerCase()}!`, sub: `Launched by ${nm(e.a)}${e.n ? ' · air defence can stop it' : ''}`, tone: 'bad', icon: '☢', x: e.x, y: e.y })
-          } else if (e.n === 2) this.log(`${nm(e.a)} launched a hydrogen bomb at ${e.b >= 0 ? nm(e.b) : 'open land'}`, 'info', { x: e.x!, y: e.y! })
+            if (display.pauseOnMissile) this.paused = true
+            this.announce({ title: `Incoming ${wn.toLowerCase()}!`, sub: `Launched by ${nm(e.a)}${WEAPON_INFO[WEAPONS[e.n]].hit ? ' · air defence can stop it' : ' · nothing can stop it'}`, tone: 'bad', icon: '☢', x: e.x, y: e.y })
+          } else if (WEAPON_INFO[WEAPONS[e.n]].size === 2) this.log(`${nm(e.a)} launched a ${wn} at ${e.b >= 0 ? nm(e.b) : 'open land'}`, 'info', { x: e.x!, y: e.y! })
           break
         }
         case 'intercept':
@@ -216,9 +228,47 @@ export class Game implements Scene {
         case 'trade':
           if (e.a === me || e.b === me) { sound.play('coin'); if (this.player.tradeGold >= 5000) this.achieve('tycoon') }
           break
+        case 'tech':
+          if (e.a === me) {
+            sound.play('goal'); addCareer('techs')
+            const t = TECHS[e.n]
+            this.announce({ title: `Researched: ${t.name}`, sub: fxLines(t.fx).map((l) => l.text).join(' · '), tone: 'gold', icon: '⚗' })
+          }
+          break
+        case 'happening': {
+          const h = HAPPENINGS[e.n]
+          const who = e.a === me ? 'you' : e.a >= 0 ? nm(e.a) : h.who === 'all' ? 'the whole world' : { coastal: 'coastal countries', weak: 'the smallest countries', warring: 'countries at war', peaceful: 'countries at peace', leader: 'the leader', one: 'someone' }[h.who]
+          if (e.b === 0) {
+            this.bump('events'); sound.play(h.good ? 'goal' : 'alert')
+            this.announce({ title: h.name, sub: `${h.text} Affects ${who}.`, tone: h.good ? 'good' : 'bad', icon: h.good ? '☀' : '⚡', ...at })
+          }
+          this.log(`${h.name}: ${who}`, e.b < 0 ? 'info' : h.good ? 'good' : 'bad', at)
+          break
+        }
+        case 'spy':
+          if (e.a === me) { sound.play('select'); this.bump('ops'); this.bump(`op-${OPS[e.n].id}`); this.log(`${OPS[e.n].name}: success against ${nm(e.b)}`, 'good') }
+          else if (e.b === me) { sound.play('alert'); this.bump('spiedOn'); this.log(`Foreign agents struck: ${OPS[e.n].name.toLowerCase()}`, 'bad') }
+          break
+        case 'spied':
+          if (e.a === me) { this.bump('opsFailed'); this.log(`Your agents were caught in ${nm(e.b)}`, 'bad') }
+          else if (e.b === me) { this.bump('caught'); this.log(`You caught spies from ${nm(e.a)}`, 'good') }
+          break
+        case 'ally':
+          if (e.a === me || e.b === me) {
+            this.bump('allies'); sound.play('rank')
+            this.announce({ title: `Alliance with ${nm(e.a === me ? e.b : e.a)}`, sub: 'They will march when you are attacked', tone: 'good', icon: '🤝' })
+          }
+          break
+        case 'upgrade':
+          if (e.a === me) this.bump('upgrades')
+          break
+        case 'aid':
+          if (e.a === me) this.bump('gifts')
+          break
         case 'victory':
           if (e.a === me) {
             addCareer('wins')
+            markWon([`mode:${s.config.mode ?? 'classic'}`, `map:${s.config.worldId}`, ...(s.config.scenario ? [s.config.scenario] : []), ...(s.config.trait ? [`trait:${s.config.trait}`] : [])])
             sound.play('victory')
             this.achieve('conqueror')
             if (s.time < 900) this.achieve('blitz')
@@ -242,7 +292,7 @@ export class Game implements Scene {
       t.peakPx = Math.max(t.peakPx ?? 0, e.pixels)
       if (t.peakPx >= 1000 && e.pixels < t.peakPx / 2) t.halved = 1
     }
-    const got = due({ e, s, land: this.world.landCount, t, career: career(), speed: this.speed, troopPct: this.troopPct })
+    const got = due({ e, s, land: this.world.landCount, t, career: career(), won: wonList(), speed: this.speed, troopPct: this.troopPct })
     for (const a of got.slice(0, 2)) this.achieve(a.id)
     for (const a of got.slice(2)) unlock(a.id)
     if (got.length > 2) this.announce({ title: `+${got.length - 2} more achievements`, sub: got.slice(2, 5).map((a) => a.name).join(' · '), tone: 'gold', icon: '🏆' })
@@ -282,6 +332,8 @@ export class Game implements Scene {
     this.lastPx = this.player.pixels
     addCareer('matches')
     sound.startMusic()
+    const m = modeOf(this.state)
+    if (m.id !== 'classic') this.announce({ title: m.name, sub: m.id === 'kingslayer' ? `First to destroy ${KINGSLAYER_KILLS} countries wins` : m.text, tone: 'info', icon: '⚑' })
     this.say(`Expand! Click unclaimed land beside you. Rivals leave you alone for ${AI[this.state.config.difficulty].peace} s.`, 'good')
   }
 
@@ -337,6 +389,98 @@ export class Game implements Scene {
     if (yes) { const r = acceptOffer(this.state, o.from, o.to); if (!r.ok) this.fail(r.reason); else this.bump('accepted') }
     else { declineOffer(this.state, o.from, o.to); this.bump('declined') }
     this.notify()
+  }
+
+  // ---- nation --------------------------------------------------------------
+
+  /** Runs a player order from the simulation and reports why it failed, if it did. */
+  private order(r: ActionResult, good?: string, sfx: Parameters<typeof sound.play>[0] = 'select') {
+    if (!r.ok) return this.fail(r.reason)
+    sound.play(sfx)
+    if (good) this.say(good, 'good')
+    this.notify()
+    return r
+  }
+
+  research(id: string) { return this.order(startResearch(this.state, PLAYER_ID, id), undefined, 'hire') }
+  policy(id: string) { const r = this.order(togglePolicy(this.state, PLAYER_ID, id), undefined, 'build'); if (r.ok) this.bump('policies'); return r }
+  toggleAuto(k: keyof Auto) { const a = this.player.auto; a[k] = !a[k]; if (a[k]) this.tally.autopilot = Object.values(a).every(Boolean) ? 1 : this.tally.autopilot; sound.play('click'); this.notify() }
+
+  spy(target: number, op: string) {
+    const r = runOp(this.state, this.world, PLAYER_ID, target, op)
+    if (!r.ok) return this.fail(r.reason)
+    if (r.success) this.say(`${OPS.find((o) => o.id === op)!.name}: it worked`, 'good')
+    else { sound.play('error'); this.say('Your agents were caught. They will remember this.', 'bad') }
+    this.notify()
+    return r
+  }
+
+  upgrade(id: number) { return this.order(upgradeBuilding(this.state, PLAYER_ID, id), undefined, 'build') }
+  upgradeCost(b: Building) { return upgradeCost(this.state, b) }
+
+  /** Cheapest-first upgrades of everything of one type, as far as the gold goes. */
+  upgradeAll(type: BuildingType) {
+    let n = 0
+    for (;;) {
+      const b = this.state.byType[type].filter((x) => x.owner === PLAYER_ID && x.level < MAX_LEVEL).sort((x, y) => x.level - y.level)[0]
+      if (!b || !upgradeBuilding(this.state, PLAYER_ID, b.id).ok) break
+      n++
+    }
+    return n ? this.order({ ok: true }, `Upgraded ${n} time${n > 1 ? 's' : ''}`, 'build') : this.fail('Not enough gold, or all at the highest level')
+  }
+
+  allyOdds(id: number) { return allyWill(this.state, PLAYER_ID, id) }
+  proposeAlliance(id: number) {
+    const r = proposeAlliance(this.state, PLAYER_ID, id)
+    if (!r.ok) return this.fail(r.reason)
+    if (!r.accepted) { sound.play('error'); this.say(`${this.state.empires[id].name} would rather stay neutral`, 'bad') }
+    this.notify()
+    return r
+  }
+  gift(id: number, kind: 'gold' | 'troops') { return this.order(gift(this.state, PLAYER_ID, id, kind, this.player[kind] * 0.2), `Gift sent to ${this.state.empires[id].name}`, 'coin') }
+  demandTribute(id: number) {
+    const r = demandTribute(this.state, PLAYER_ID, id)
+    if (!r.ok) return this.fail(r.reason)
+    if (r.paid) { this.bump('tribute', r.paid); sound.play('coin'); this.say(`They paid ${fmt(r.paid)} gold`, 'good') } else { sound.play('error'); this.say('They laughed at your demand', 'bad') }
+    this.notify()
+    return r
+  }
+  callAllies(target: number) {
+    const n = callAllies(this.state, this.world, PLAYER_ID, target)
+    if (!n) return this.fail('No ally borders them with troops to spare')
+    this.bump('calls')
+    return this.order({ ok: true }, `${n} all${n > 1 ? 'ies' : 'y'} marching`, 'attack')
+  }
+  toggleEmbargo(id: number) {
+    const s = this.state
+    s.embargo = s.embargo.includes(id) ? s.embargo.filter((x) => x !== id) : [...s.embargo, id]
+    if (s.embargo.includes(id)) { s.empires[id].opinion = Math.max(-100, s.empires[id].opinion - 15); this.bump('embargoes') }
+    this.notify()
+  }
+
+  // ---- map modes -------------------------------------------------------------
+
+  setMapMode(m: MapMode) { this.mapMode = m; this.notify() }
+  cycleMapMode() { this.setMapMode(MAP_MODES[(MAP_MODES.indexOf(this.mapMode) + 1) % MAP_MODES.length]); this.bump('mapModes') }
+
+  /** Colours for the current map mode (null = the country's own colour). */
+  tint = (id: number): [number, number, number] | null => {
+    const s = this.state, e = s.empires[id], me = this.player
+    const ramp = (v: number): [number, number, number] => { const t = Math.max(0, Math.min(1, v)); return t < 0.5 ? [60 + t * 340, 170 + t * 60, 120 - t * 100] : [230, 200 - (t - 0.5) * 270, 70 - (t - 0.5) * 20] }
+    switch (this.mapMode) {
+      case 'relations': {
+        if (id === PLAYER_ID) return [91, 77, 255]
+        const p = pactWith(s, PLAYER_ID, id)
+        if (p) return p.ally ? [80, 230, 220] : [61, 200, 130]
+        if (s.attacks.some((a) => (a.attacker === id && a.target === PLAYER_ID) || (a.attacker === PLAYER_ID && a.target === id))) return [229, 50, 50]
+        return e.opinion < -15 ? [214, 122, 62] : e.opinion > 15 ? [150, 200, 120] : [120, 125, 140]
+      }
+      case 'strength': return id === PLAYER_ID ? [91, 77, 255] : ramp(((e.troops + e.away) / Math.max(1, me.troops + me.away)) / 2)
+      case 'wealth': { const top = Math.max(...s.empires.map((x) => x.income)); return ramp(1 - Math.sqrt(e.income / Math.max(1, top))) }
+      case 'science': { const top = Math.max(1, ...s.empires.map((x) => x.techs.length)); const t = e.techs.length / top; return [50 + t * 60, 70 + t * 140, 110 + t * 145] }
+      case 'traits': { let h = 0; for (const c of e.trait) h = (h * 31 + c.charCodeAt(0)) >>> 0; return [70 + (h % 170), 70 + ((h >> 8) % 170), 70 + ((h >> 16) % 170)] }
+      default: return null
+    }
   }
 
   get boatsOut() { return this.state.boats.filter((b) => b.owner === PLAYER_ID).length }
@@ -415,6 +559,14 @@ export class Game implements Scene {
   }
 
   retreat(id: number) { retreat(this.state, id); this.notify() }
+  retreatAll() {
+    const mine = this.state.attacks.filter((a) => a.attacker === PLAYER_ID)
+    if (!mine.length) return this.fail('No armies are out')
+    for (const a of mine) retreat(this.state, a.id)
+    return this.order({ ok: true }, 'All armies are coming home')
+  }
+  /** Push into free land everywhere it touches you. */
+  expand() { return this.attack(-1) }
 
   private fail(reason: string): ActionResult { sound.play('error'); this.say(reason, 'bad'); return { ok: false, reason } }
 
@@ -432,7 +584,7 @@ export class Game implements Scene {
   fire(x: number, y: number, keep = false): ActionResult {
     const a = this.aiming
     if (!a) return { ok: false, reason: 'No weapon armed' }
-    const r = launchMissile(this.state, this.world, PLAYER_ID, a.weapon, x, y)
+    const r = launchMissile(this.state, this.world, PLAYER_ID, a.weapon, x, y, this.commit())
     if (!r.ok) return this.fail(r.reason)
     if (!keep) this.aiming = null
     this.notify()

@@ -292,6 +292,8 @@ export interface GameState {
   /** the player's active objectives */
   goals: Goal[]
   goalsDone: number
+  /** next rung of the ladder for each lane of goals */
+  goalNext: number[]
   /** land pixels in the world */
   landCount: number
   /** when the next world event strikes */

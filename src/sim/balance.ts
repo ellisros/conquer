@@ -33,7 +33,7 @@ export const B = {
   FRONT_REF: 64,
   FRONT_EXP: 0.35,
   /** taking defended land is slower than settling empty land: wars last long enough to answer */
-  ENEMY_SPEED: 0.26,
+  ENEMY_SPEED: 0.34,
   NEUTRAL_COST: 0.9,
   ENEMY_COST: 3.2,
   /** troops lost per captured pixel scale with the defender's troop density */
@@ -227,6 +227,8 @@ export interface AiProfile {
   incomeMul: number
   armyMul: number
   aggression: number
+  /** chance per thought of working on research, policies and upgrades */
+  learn: number
   blunder: number
   idle: number
   hunt: number
@@ -249,8 +251,8 @@ export interface AiProfile {
 }
 
 export const AI: Record<Difficulty, AiProfile> = {
-  easy: { interval: 4, maxAttacks: 1, reserve: 0.4, incomeMul: 0.75, armyMul: 0.8, aggression: 0.4, blunder: 0.35, idle: 0.3, hunt: 0.4, commit: 0.35, trigger: 0.8, minRatio: 2.6, gang: 1, peace: 180, playerDefence: 1.4, pile: 1, nukes: 0.2 },
-  normal: { interval: 2.2, maxAttacks: 2, reserve: 0.25, incomeMul: 1, armyMul: 1, aggression: 0.8, blunder: 0.1, idle: 0.05, hunt: 0.8, commit: 0.5, trigger: 0.6, minRatio: 1.5, gang: 1.4, peace: 90, playerDefence: 1.1, pile: 3, nukes: 0.7 },
-  hard: { interval: 1.4, maxAttacks: 3, reserve: 0.18, incomeMul: 1.15, armyMul: 1.15, aggression: 1, blunder: 0.04, idle: 0, hunt: 1.2, commit: 0.58, trigger: 0.5, minRatio: 1.2, gang: 1.8, peace: 60, playerDefence: 1, pile: 4, nukes: 1.1 },
-  expert: { interval: 1, maxAttacks: 4, reserve: 0.12, incomeMul: 1.25, armyMul: 1.2, aggression: 1.2, blunder: 0, idle: 0, hunt: 1.5, commit: 0.6, trigger: 0.45, minRatio: 1, gang: 2, peace: 30, playerDefence: 1, pile: 99, nukes: 1.4 },
+  easy: { interval: 4, maxAttacks: 1, reserve: 0.4, incomeMul: 0.75, armyMul: 0.8, aggression: 0.4, learn: 0.03, blunder: 0.35, idle: 0.3, hunt: 0.4, commit: 0.35, trigger: 0.8, minRatio: 2.6, gang: 1, peace: 180, playerDefence: 1.4, pile: 1, nukes: 0.2 },
+  normal: { interval: 2.2, maxAttacks: 2, reserve: 0.25, incomeMul: 1, armyMul: 1, aggression: 0.8, learn: 0.08, blunder: 0.1, idle: 0.05, hunt: 0.8, commit: 0.5, trigger: 0.6, minRatio: 1.5, gang: 1.4, peace: 90, playerDefence: 1.1, pile: 3, nukes: 0.7 },
+  hard: { interval: 1.4, maxAttacks: 3, reserve: 0.18, incomeMul: 1.15, armyMul: 1.15, aggression: 1, learn: 0.35, blunder: 0.04, idle: 0, hunt: 1.2, commit: 0.58, trigger: 0.5, minRatio: 1.2, gang: 1.8, peace: 60, playerDefence: 1, pile: 4, nukes: 1.1 },
+  expert: { interval: 1, maxAttacks: 4, reserve: 0.12, incomeMul: 1.25, armyMul: 1.2, aggression: 1.2, learn: 1, blunder: 0, idle: 0, hunt: 1.5, commit: 0.6, trigger: 0.45, minRatio: 1, gang: 2, peace: 30, playerDefence: 1, pile: 99, nukes: 1.4 },
 }

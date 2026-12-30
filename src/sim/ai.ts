@@ -80,7 +80,7 @@ function wishes(s: GameState, e: Empire, p: AiProfile, landContact: boolean, thr
     ['fortress', threat && threat.troops > e.troops * 0.5 && c.fortress < 1 + c.post / 3 ? 3 : 0],
     ['barracks', c.barracks < 1 + c.city / 3 ? 1.1 : 0.2],
   ]
-  for (const [t, per, desire, size] of SPECIAL) if (e.pixels > size && c[t] < Math.min(BUILDINGS[t].cap ?? 9, 1 + c.city / per)) want.push([t, desire])
+  if (draw(s) < p.learn) for (const [t, per, desire, size] of SPECIAL) if (e.pixels > size && c[t] < Math.min(BUILDINGS[t].cap ?? 9, 1 + c.city / per)) want.push([t, desire])
   if (!hasRule(s, 'noMissiles')) want.push(
     // Air defence once missiles exist in the world; urgently after being hit.
     ['sam', !armsRace(s, e.id) || e.pixels < 4000 || c.sam >= 1 + e.pixels / 30000 ? 0 : s.time - e.hitAt < 30 && s.missiles.length ? 4 : c.sam ? 0.5 : 1.2],
@@ -137,7 +137,7 @@ export function minister(s: GameState, w: World, e: Empire) {
   const found = contacts(s, w, e)
   const threat = s.attacks.filter((x) => x.target === e.id && x.lx >= 0).sort((x, y) => y.troops - x.troops)[0] ?? null
   if (a.research) study(s, e, 'Economy', 1.1)
-  if (a.build) spend(s, w, e, { ...AI.normal, blunder: 0, nukes: 0 }, found.size > 0, threat)
+  if (a.build) spend(s, w, e, { ...AI.normal, learn: 1, blunder: 0, nukes: 0 }, found.size > 0, threat)
   if (a.upgrade) improve(s, e, 1.5)
   // Settle free land with whatever can be spared, unless troops are already on it.
   const free = found.get(-1)
@@ -328,10 +328,11 @@ export function aiThink(s: GameState, w: World, id: number) {
   const threat = s.attacks.filter((a) => a.target === id && a.lx >= 0).sort((a, b) => b.troops - a.troops)[0] ?? null
   // Arm up while under attack, stand down to the temperament's level in peace.
   e.armyShare = Math.min(0.7, PERSONA[e.persona].army + (threat ? 0.15 : 0))
-  study(s, e, taste.study, threat ? 3 : 1.6)
+  const keen = draw(s) < p.learn
+  if (keen) study(s, e, taste.study, threat ? 3 : 1.6)
   spend(s, w, e, p, found.size > 0, threat)
-  improve(s, e, 2.5)
-  if (e.policies.length < policySlots(e)) togglePolicy(s, id, POLICIES[Math.floor(draw(s) * POLICIES.length)].id)
+  if (keen) improve(s, e, 2.5)
+  if (keen && e.policies.length < policySlots(e)) togglePolicy(s, id, POLICIES[Math.floor(draw(s) * POLICIES.length)].id)
   spying(s, w, e, p, found)
   if (aidAlly(s, w, e, p, found)) return
   // Rich and threatened (or rich and idle): buy an army with the leftover treasury.

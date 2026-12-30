@@ -4,6 +4,7 @@ import { B, BUILDINGS, WEAPON_INFO } from './balance'
 import { reindexBuildings, placeBuilding, upgradeBuilding } from './buildings'
 import { HAPPENINGS, MODES, MUTATORS, OPS, POLICIES, SCENARIOS, TECHS, TRAITS, dailyConfig } from './content'
 import { callAllies, demandTribute, gift, pactWith, proposeAlliance } from './diplomacy'
+import { initGoals, stepGoals } from './goals'
 import { happen } from './happenings'
 import { launchMissile } from './missiles'
 import { fxLines, sumMods } from './mods'
@@ -205,6 +206,22 @@ describe('world events and modes', () => {
     }
   })
 
+  it('ignoring research never holds up the conquest goals, and a finished ladder stays finished', () => {
+    const s = duel(), e = s.empires[0]
+    e.isPlayer = true
+    initGoals(s)
+    const open = () => s.goals.filter((g) => !g.done).map((g) => g.kind)
+    e.kills = 99; e.landings = 9; e.pockets = 9; e.tradeGold = 1e6
+    for (const t of BUILDING_TYPES) e.counts[t] = 9
+    for (let i = 0; i < 40; i++) { s.time += 5; stepGoals(s, world, 0) }
+    expect(open()).toContain('tech') // still waiting, while everything else moved on
+    expect(s.goalsDone).toBeGreaterThan(8)
+    s.goals = []; s.goalNext = [999, 999]
+    const gold = e.gold
+    for (let i = 0; i < 5; i++) { s.time += 5; stepGoals(s, world, 0) }
+    expect(s.goals).toEqual([]); expect(e.gold).toBe(gold)
+  })
+
   it('each mode ends the way it says', () => {
     const end = (o: Partial<MatchConfig>, prep: (s: GameState) => void) => { const s = duel(o); prep(s); run(s, 2); return s }
     expect(end({ mode: 'blitz' }, () => {}).over).toBe(true) // both already hold a third
@@ -214,8 +231,8 @@ describe('world events and modes', () => {
     expect(end({ mode: 'kingslayer' }, (s) => { s.empires[1].kills = 12 }).winner).toBe(1)
     const hill = duel({ mode: 'hill' })
     hill.hill = { x: 50, y: 80, r: 20, by: -1, held: {} }
-    run(hill, 60); expect(hill.over).toBe(false)
-    run(hill, 35); expect(hill.winner).toBe(0)
+    run(hill, 100); expect(hill.over).toBe(false)
+    run(hill, 25); expect(hill.winner).toBe(0)
   })
 
   it('giants are harder to run', () => {

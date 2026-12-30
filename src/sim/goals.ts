@@ -52,7 +52,10 @@ const LADDER: Spec[] = [
   { kind: 'conquer', target: 35, reward: 9000, text: 'Destroy 35 countries' },
   { kind: 'share', target: 0.5, reward: 12000, text: 'Hold half the world' },
 ]
-const ACTIVE = 3
+/** Two lanes, so ignoring research or spies never holds up the conquest goals: how many of each show at once. */
+const ACTIVE = [3, 1]
+const NATION = new Set<Goal['kind']>(['tech', 'upgrade', 'policy', 'spy', 'ally', 'launch', 'pop', 'army'])
+const lane = (g: Pick<Goal, 'kind' | 'type'>) => (NATION.has(g.kind) || g.type === 'university' || g.type === 'bank' || g.type === 'fortress' ? 1 : 0)
 
 export function goalValue(g: Goal, e: Empire, w: World, s: GameState): number {
   switch (g.kind) {
@@ -77,7 +80,18 @@ export function goalValue(g: Goal, e: Empire, w: World, s: GameState): number {
 export function initGoals(s: GameState) {
   s.goals = []
   s.goalsDone = 0
-  for (let i = 0; i < ACTIVE; i++) s.goals.push({ ...LADDER[i], id: i, done: false })
+  s.goalNext = [0, 0]
+  refill(s)
+}
+
+function refill(s: GameState) {
+  for (const l of [0, 1]) {
+    let open = s.goals.filter((g) => !g.done && lane(g) === l).length
+    for (; open < ACTIVE[l] && s.goalNext[l] < LADDER.length; s.goalNext[l]++) {
+      const g = LADDER[s.goalNext[l]]
+      if (lane(g) === l && possible(s, g)) { s.goals.push({ ...g, id: s.goalNext[l], done: false }); open++ }
+    }
+  }
 }
 
 /** Match rules can make a goal impossible; those are skipped. */
@@ -97,13 +111,8 @@ export function stepGoals(s: GameState, w: World, id: number) {
     pushEvent(s, 'goal', id, g.id, g.reward)
   }
   // Retire finished goals and pull the next ones off the ladder.
-  const next = s.goals.reduce((m, g) => Math.max(m, g.id), -1) + 1
-  let k = next
   s.goals = s.goals.filter((g) => !g.done || s.time - (g.doneAt ?? 0) < 4)
-  while (s.goals.filter((g) => !g.done).length < ACTIVE && k < LADDER.length) {
-    if (possible(s, LADDER[k])) s.goals.push({ ...LADDER[k], id: k, done: false })
-    k++
-  }
+  refill(s)
 
   const share = e.pixels / w.landCount
   e.peak = Math.max(e.peak, share)

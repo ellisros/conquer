@@ -51,6 +51,7 @@ export function deserialize(save: SavedGame, w: World): GameState {
     landCount: w.landCount,
     hill: save.state.hill ?? null,
     history: save.state.history ?? [],
+    goalNext: save.state.goalNext ?? Array(2).fill(Math.max(-1, ...save.state.goals.map((g) => g.id)) + 1),
     changed: [],
     fx: [],
     fullRepaint: true,

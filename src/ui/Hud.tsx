@@ -1,16 +1,21 @@
-import { Bomb, Crosshair, Radar, Radiation, Rocket, Tent, Anchor, BarChart3, Handshake, Map as MapIcon, Building2, Check, ChevronDown, ChevronUp, Coins, Crown, Factory, Locate, Menu, Minus, Pause, Play, Plus, Sailboat, Settings, Shield, Shuffle, Swords, Target, Trash2, UserPlus, Users, X } from 'lucide-react'
+import { ArrowUpCircle, Ban, BarChart3, Gift, Handshake, Hammer, Heart, Layers, Map as MapIcon, Megaphone, VenetianMask, Check, ChevronDown, ChevronUp, Coins, Crown, Locate, Menu, Minus, Pause, Play, Plus, Sailboat, Settings, Shuffle, Swords, Target, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { SPEEDS, type Game } from '../game/game'
-import { B, BUILDINGS, RANKS, WEAPON_INFO } from '../sim/balance'
-import { costFor } from '../sim/buildings'
+import { B, BUILDINGS, RANKS, WEAPON_INFO, levelPower, type BuildingGroup } from '../sim/balance'
+import { costFor, rangeOf } from '../sim/buildings'
+import { MAP_MODES } from '../render/pixelView'
+import { HILL_TIME, KINGSLAYER_KILLS } from '../sim/content'
+import { blastRadius, weaponCost } from '../sim/missiles'
+import { modeOf, winShare } from '../sim/modes'
+import { traitOf } from '../sim/nation'
 import { goalValue } from '../sim/goals'
 import { PLAYER_ID } from '../sim/state'
-import { BUILDING_TYPES, WEAPONS, type BuildingType, type Empire, type Goal, type Weapon } from '../sim/types'
+import { BUILDING_TYPES, MAX_LEVEL, WEAPONS, type Empire, type Goal } from '../sim/types'
 import { clock, fmt } from './format'
+import { ICON, WICON } from './icons'
+import { FxText } from './Nation'
 
 const pct = (n: number) => (n * 100).toFixed(n < 0.1 ? 2 : 1) + '%'
-const ICON: Record<BuildingType, typeof Building2> = { city: Building2, factory: Factory, port: Anchor, post: Shield, barracks: Tent, sam: Radar, silo: Rocket }
-const WICON: Record<Weapon, typeof Building2> = { strike: Crosshair, atom: Radiation, hydrogen: Bomb }
 const Dot = ({ c }: { c: string }) => <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-[3px] ring-1 ring-black/40" style={{ background: c }} />
 
 /** Rank insignia: chevrons, one per rank above Settlement. */
@@ -56,10 +61,17 @@ export function TopBar({ game }: { game: Game }) {
       <Stat icon={<Coins size={15} />} value={fmt(p.gold)} sub={`+${p.income.toFixed(1)}/s`} tone="text-gold" title="Gold and income per second (from workers, trade and factories)" />
       <Stat icon={<Swords size={15} />} value={fmt(p.troops)} sub={`/ ${fmt(p.troopCap)}`} tone="text-sky" title="Troops at home / training target (set by Army share)" />
       <Stat icon={<Users size={15} />} value={fmt(p.pop)} sub={`/ ${fmt(p.maxPop)}`} title="Population (troops included) / maximum" />
-      <Stat icon={<Target size={15} />} value={pct(share)} sub={`win ${B.WIN_SHARE * 100}%`} title="Share of all land" />
-      <span className="text-xs font-bold tabular-nums text-mute" title="Match time">{clock(game.state.time)}</span>
+      <Stat icon={<Target size={15} />} value={pct(share)} sub={modeOf(game.state).share ? `win ${winShare(game.state) * 100}%` : ''} title="Share of all land" />
+      <ModeClock game={game} />
     </div>
   )
+}
+
+/** Match time, plus whatever this mode counts. */
+function ModeClock({ game }: { game: Game }) {
+  const s = game.state, m = modeOf(s)
+  const extra = m.limit ? `${clock(Math.max(0, m.limit - s.time))} left` : m.id === 'kingslayer' ? `${game.player.kills}/${KINGSLAYER_KILLS} crowns` : m.id === 'hill' ? `${s.hill?.held[PLAYER_ID] ?? 0}/${HILL_TIME} s on the hill` : ''
+  return <span className="text-xs font-bold tabular-nums text-mute" title={`${m.name}: ${m.text}`}>{clock(s.time)}{extra && <span className="ml-2 text-gold">{extra}</span>}</span>
 }
 
 export function Controls({ game, onStats, onMenu, onFind, onZoom, onSettings, onMinimap, minimap }: { game: Game; onStats: () => void; onMenu: () => void; onFind: () => void; onZoom: (f: number) => void; onSettings: () => void; onMinimap: () => void; minimap: boolean }) {
@@ -69,15 +81,21 @@ export function Controls({ game, onStats, onMenu, onFind, onZoom, onSettings, on
       <button className="ibtn" title="Zoom in (+)" onClick={() => onZoom(1.5)}><Plus size={15} /></button>
       <button className="ibtn" title="Find my country (H)" onClick={onFind}><Locate size={15} /></button>
       <button className="ibtn hidden xl:inline-grid" title="Minimap (M)" data-on={minimap} onClick={onMinimap}><MapIcon size={15} /></button>
+      <button className="ibtn gap-1 !inline-flex px-1.5 text-[0.62rem] font-black capitalize" title={`Map mode: ${game.mapMode} (V). ${MODE_HELP[game.mapMode]}`} data-on={game.mapMode !== 'countries'} onClick={() => game.cycleMapMode()}><Layers size={15} />{game.mapMode !== 'countries' && game.mapMode}</button>
       <div className="mx-0.5 h-5 w-px bg-white/10" />
       <button className="ibtn" title="Pause (Space)" onClick={() => game.setPaused(!game.paused)}>{game.paused ? <Play size={15} /> : <Pause size={15} />}</button>
       {SPEEDS.map((s, i) => <button key={s} className="ibtn w-7 text-[0.7rem] font-black" title={`Speed ${s}× (${i + 1})`} data-on={!game.paused && game.speed === s} onClick={() => game.setSpeed(s)}>{s}×</button>)}
       <div className="mx-0.5 h-5 w-px bg-white/10" />
       <button className="ibtn" title="World stats (Tab)" onClick={onStats}><BarChart3 size={15} /></button>
-      <button className="ibtn" title="Sound settings" onClick={onSettings}><Settings size={15} /></button>
+      <button className="ibtn" title="Settings" onClick={onSettings}><Settings size={15} /></button>
       <button className="ibtn" title="Menu (Esc)" onClick={onMenu}><Menu size={15} /></button>
     </div>
   )
+}
+
+const MODE_HELP: Record<(typeof MAP_MODES)[number], string> = {
+  countries: 'Every country in its own colour.', relations: 'Teal allies, green treaties, red wars, orange dislikes you.', strength: 'Green armies are weaker than yours, red ones stronger.',
+  wealth: 'Red earns the most.', science: 'Brighter knows more technologies.', traits: 'Same colour, same national trait.', terrain: 'The land without the paint.',
 }
 
 export function Leaderboard({ game, onFly }: { game: Game; onFly: (x: number, y: number) => void }) {
@@ -93,11 +111,11 @@ export function Leaderboard({ game, onFly }: { game: Game; onFly: (x: number, y:
         <span className="label muted">Leaderboard · {ranked.length} alive</span>
         {open ? <ChevronUp size={14} className="text-mute" /> : <ChevronDown size={14} className="text-mute" />}
       </button>
-      <div className="relative mt-1.5 h-2 overflow-hidden rounded-full bg-black/50" title={`Victory at ${B.WIN_SHARE * 100}% of the world`}>
+      <div className="relative mt-1.5 h-2 overflow-hidden rounded-full bg-black/50" title={modeOf(state).share ? `Victory at ${winShare(state) * 100}% of the world` : modeOf(state).text}>
         <div className="absolute inset-y-0 left-0 flex">
           {ranked.slice(0, 10).map((e) => <div key={e.id} style={{ width: `${(e.pixels / world.landCount) * 100}%`, background: e.color }} />)}
         </div>
-        <div className="absolute inset-y-0 w-0.5 bg-gold" style={{ left: `${B.WIN_SHARE * 100}%` }} />
+        {modeOf(state).share && <div className="absolute inset-y-0 w-0.5 bg-gold" style={{ left: `${winShare(state) * 100}%` }} />}
       </div>
       {open && (
         <ul className="mt-1.5 flex flex-col">
@@ -110,7 +128,7 @@ export function Leaderboard({ game, onFly }: { game: Game; onFly: (x: number, y:
                   <span className="w-4 text-right text-[0.62rem] tabular-nums text-mute">{r}</span>
                   <Dot c={e.color} />
                   <span className="min-w-0 flex-1 truncate">{e.name}</span>
-                  {game.atPeace(e.id) && <Handshake size={12} className="text-teal" aria-label="Peace treaty" />}
+                  {game.pactWith(e.id)?.ally ? <Heart size={12} className="text-teal" aria-label="Ally" /> : game.atPeace(e.id) && <Handshake size={12} className="text-teal" aria-label="Peace treaty" />}
                   {r === 1 && <Crown size={11} className="text-gold" />}
                   <span className="tabular-nums text-mute">{pct(e.pixels / world.landCount)}</span>
                 </button>
@@ -125,7 +143,7 @@ export function Leaderboard({ game, onFly }: { game: Game; onFly: (x: number, y:
 }
 
 function goalProgress(g: Goal, e: Empire, game: Game) {
-  const v = goalValue(g, e, game.world)
+  const v = goalValue(g, e, game.world, game.state)
   const f = Math.max(0, Math.min(1, v / g.target))
   const label = g.kind === 'share' ? `${pct(v)} / ${pct(g.target)}` : `${fmt(Math.min(v, g.target))} / ${fmt(g.target)}`
   return { f, label }
@@ -219,10 +237,36 @@ function EmpireCard({ e, game }: { e: Empire; game: Game }) {
       <Row k="Population" v={fmt(e.pop)} />
       {you && <Row k="Gold" v={fmt(e.gold)} />}
       {e.kills > 0 && <Row k="Countries destroyed" v={e.kills} />}
-      <Row k="Buildings" v={`${e.counts.city}C · ${e.counts.factory}F · ${e.counts.port}P · ${e.counts.post}D · ${e.counts.barracks}B`} />
-      {(e.counts.sam > 0 || e.counts.silo > 0) && <Row k="Strategic" v={`${e.counts.silo} silo${e.counts.silo === 1 ? '' : 's'} · ${e.counts.sam} air defence`} />}
+      <Row k="Technologies" v={e.techs.length} />
+      {traitOf(e.trait) && <div className="text-xs" title="National trait"><span className="font-black">{traitOf(e.trait)!.name}</span><FxText fx={traitOf(e.trait)!.fx} /></div>}
+      <div className="flex flex-wrap gap-x-2.5 gap-y-1 pt-0.5">
+        {BUILDING_TYPES.filter((t) => e.counts[t] > 0).map((t) => { const I = ICON[t]; return <span key={t} title={BUILDINGS[t].name} className="flex items-center gap-1 text-[0.68rem] font-bold tabular-nums"><I size={12} className="text-mute" />{e.counts[t]}</span> })}
+      </div>
+      {!you && <Relations e={e} game={game} />}
       {!you && <Diplomacy e={e} game={game} />}
       {!you && odds > 0 && !game.atPeace(e.id) && <div className={`text-[0.68rem] font-bold ${odds >= 1.5 ? 'text-teal' : odds >= 0.7 ? 'text-gold' : 'text-blood'}`}>{odds >= 1.5 ? 'Your strike force outnumbers them' : odds >= 0.7 ? 'Even fight: expect heavy losses' : 'They badly outnumber your strike force'}</div>}
+    </div>
+  )
+}
+
+/** What you can do with a country besides fighting it. */
+function Relations({ e, game }: { e: Empire; game: Game }) {
+  const p = game.player, pact = game.pactWith(e.id)
+  const o = Math.round(e.opinion), banned = game.state.embargo.includes(e.id)
+  const allies = game.state.pacts.some((q) => q.ally && (q.a === PLAYER_ID || q.b === PLAYER_ID) && q.a !== e.id && q.b !== e.id)
+  const Mini = ({ icon, label, title, onClick, off }: { icon: ReactNode; label: string; title: string; onClick: () => void; off?: boolean }) => <button className="btn gap-1 px-1.5 py-1.5 text-[0.6rem] tracking-normal" title={title} disabled={off} onClick={onClick}>{icon}{label}</button>
+  return (
+    <div className="mt-1 flex flex-col gap-1">
+      <Row k="Opinion of you" v={<span className={o > 15 ? 'text-teal' : o < -15 ? 'text-blood' : ''}>{o > 0 ? '+' : ''}{o}</span>} />
+      <div className="grid grid-cols-2 gap-1">
+        {Mini({ icon: <Gift size={12} />, label: `Gift ${fmt(p.gold * 0.2)}g`, title: 'Send 20% of your gold. Raises their opinion of you.', off: p.gold < 50, onClick: () => game.gift(e.id, 'gold') })}
+        {Mini({ icon: <Gift size={12} />, label: `Send ${fmt(p.troops * 0.2)} men`, title: 'Give 20% of your troops at home. Raises their opinion of you.', off: p.troops < 50, onClick: () => game.gift(e.id, 'troops') })}
+        {pact && !pact.ally && Mini({ icon: <Heart size={12} />, label: `Ally ${Math.round(game.allyOdds(e.id) * 100)}%`, title: `Allies march when you are attacked. Needs an opinion of ${B.ALLY_OPINION} or more.`, onClick: () => game.proposeAlliance(e.id) })}
+        {!pact && Mini({ icon: <Megaphone size={12} />, label: 'Tribute', title: 'Demand 30% of their gold. Works on countries much weaker than you; they will resent it.', onClick: () => game.demandTribute(e.id) })}
+        {!pact && allies && Mini({ icon: <Swords size={12} />, label: 'Call allies', title: 'Your allies who border this country attack it.', onClick: () => game.callAllies(e.id) })}
+        {Mini({ icon: <Ban size={12} />, label: banned ? 'Lift embargo' : 'Embargo', title: 'No trade ships between your ports and theirs.', onClick: () => game.toggleEmbargo(e.id) })}
+        {Mini({ icon: <VenetianMask size={12} />, label: 'Spy', title: 'Open spy operations (O)', onClick: () => game.onPanel?.('spies') })}
+      </div>
     </div>
   )
 }
@@ -233,7 +277,7 @@ function Diplomacy({ e, game }: { e: Empire; game: Game }) {
     const px = game.selPixel
     return (
       <div className="mt-1 flex flex-col gap-1.5 rounded-md border border-teal/30 bg-teal/10 p-2">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-teal"><Handshake size={14} /> Peace treaty · {Math.ceil(pact.until - game.state.time)} s left</div>
+        <div className="flex items-center gap-1.5 text-xs font-bold text-teal">{pact.ally ? <Heart size={14} /> : <Handshake size={14} />} {pact.ally ? 'Alliance' : 'Peace treaty'} · {Math.ceil(pact.until - game.state.time)} s left</div>
         <button className="btn btn-red py-1.5 text-[0.68rem]" title="Breaking a treaty makes them far less willing to trust you again" onClick={() => game.betray(e.id, px?.x ?? -1, px?.y ?? -1)}><Swords size={13} /> Break treaty &amp; attack</button>
       </div>
     )
@@ -292,15 +336,18 @@ export function InfoPanel({ game }: { game: Game }) {
     const own = b.owner === PLAYER_ID
     body = (
       <div className="flex flex-col gap-1.5">
-        <div className="flex items-center gap-2"><Icon size={18} className="text-gold" /><span className="text-base font-black">{info.name}</span><Dot c={state.empires[b.owner].color} /></div>
+        <div className="flex items-center gap-2"><Icon size={18} className="text-gold" /><span className="text-base font-black">{info.name}</span><span className="rounded bg-gold/15 px-1.5 text-[0.66rem] font-black text-gold">Lv {b.level}</span><Dot c={state.empires[b.owner].color} /></div>
         <div className="text-xs text-mute">{own ? 'Yours' : state.empires[b.owner].name}</div>
         <p className="text-xs leading-snug text-white/80">{info.blurb}</p>
-        {b.type === 'post' && <Row k="Range" v={`${B.POST_RADIUS}px (shown on map)`} />}
-        {b.type === 'sam' && <Row k="Cover" v={`${B.SAM_RADIUS}px · ${b.nextShot > state.time ? `reloading ${Math.ceil(b.nextShot - state.time)} s` : 'ready'}`} />}
+        {b.off > state.time && <p className="text-xs font-black text-[#7fd3ff]">Knocked out for {Math.ceil(b.off - state.time)} s</p>}
+        {info.fx && <FxText fx={info.fx} n={levelPower(b.level)} />}
+        {(b.type === 'post' || b.type === 'fortress') && <Row k="Range" v={`${Math.round(rangeOf(state, b.owner, b.type, b.level))}px (shown on map)`} />}
+        {b.type === 'sam' && <Row k="Cover" v={`${Math.round(rangeOf(state, b.owner, 'sam', b.level))}px · ${b.nextShot > state.time ? `reloading ${Math.ceil(b.nextShot - state.time)} s` : 'ready'}`} />}
         {b.type === 'silo' && <Row k="Silo" v={b.nextShot > state.time ? `reloading ${Math.ceil(b.nextShot - state.time)} s` : 'ready to launch'} />}
         {b.type === 'factory' && <Row k="Rail links" v={links} />}
         {b.type === 'port' && <Row k="Trade ships at sea" v={state.ships.filter((s) => s.from === b.id).length} />}
-        {b.type === 'city' && <Row k="Max population" v={`+${fmt(B.CITY_POP)}`} />}
+        {b.type === 'city' && <Row k="Max population" v={`+${fmt(B.CITY_POP * levelPower(b.level) * state.empires[b.owner].mods.city * state.empires[b.owner].mods.pop)}`} />}
+        {own && b.level < MAX_LEVEL && <button className="btn btn-gold mt-1" disabled={game.player.gold < game.upgradeCost(b)} title={`Each level adds ${B.LEVEL_POWER * 100}% of the building's effect (.)`} onClick={() => game.upgrade(b.id)}><ArrowUpCircle size={14} /> Level {b.level + 1} · {fmt(game.upgradeCost(b))}g</button>}
         {own && <button className="btn btn-red mt-1" onClick={() => game.demolish(b.id)}><Trash2 size={14} /> Demolish · +{Math.round(BUILDINGS[b.type].base * BUILDINGS[b.type].growth ** Math.max(0, state.empires[b.owner].counts[b.type] - 1) * B.DEMOLISH_REFUND)}g</button>}
         {!own && game.player.alive && go('Attack')}
       </div>
@@ -329,11 +376,11 @@ export function InfoPanel({ game }: { game: Game }) {
   )
 }
 
-export function BuildBar({ game }: { game: Game }) {
+export function BuildBar({ game, group }: { game: Game; group: BuildingGroup }) {
   const p = game.player
   return (
     <div className="flex items-stretch gap-1">
-      {BUILDING_TYPES.map((t) => {
+      {BUILDING_TYPES.filter((t) => BUILDINGS[t].group === group).map((t) => {
         const info = BUILDINGS[t]
         const cost = costFor(game.state, PLAYER_ID, t)
         const Icon = ICON[t]
@@ -341,7 +388,7 @@ export function BuildBar({ game }: { game: Game }) {
         const broke = p.gold < cost
         return (
           <div key={t} className="group relative">
-            <button className="dock-btn" data-on={on} aria-label={`Build ${info.name} (${info.key})`} onClick={() => game.startPlacing(t)}>
+            <button className="dock-btn" data-on={on} aria-label={`Build ${info.name}${info.key ? ` (${info.key})` : ''}`} onClick={() => game.startPlacing(t)}>
               <Icon size={17} />
               <span className={`flex items-center gap-0.5 text-[0.66rem] font-black tabular-nums ${broke ? 'text-blood' : 'text-gold'}`}>{fmt(cost)}</span>
               <span className="absolute right-1 top-0.5 text-[0.5rem] font-black text-mute">{info.key}</span>
@@ -350,6 +397,7 @@ export function BuildBar({ game }: { game: Game }) {
             <div className="tip bottom-full left-1/2 mb-2 w-60 -translate-x-1/2 group-hover:block">
               <div className="text-sm font-black">{info.name} <span className="text-gold">· {fmt(cost)} gold</span></div>
               <p className="mt-1 text-xs leading-snug text-mute">{info.blurb}</p>
+              {info.fx && <div className="mt-1"><FxText fx={info.fx} /><p className="text-[0.62rem] font-bold text-mute">each, up to {info.cap} levels' worth</p></div>}
               <p className="mt-1 text-[0.65rem] font-bold text-mute">Owned: {p.counts[t]} · next costs {fmt(Math.round(cost * info.growth))}</p>
             </div>
           </div>
@@ -403,20 +451,21 @@ export function WeaponBar({ game }: { game: Game }) {
         const info = WEAPON_INFO[wp]
         const Icon = WICON[wp]
         const on = game.aiming?.weapon === wp
-        const broke = p.gold < info.cost
+        const cost = weaponCost(game.state, PLAYER_ID, wp)
+        const broke = p.gold < cost
         const off = !p.counts.silo
         return (
           <div key={wp} className="group relative">
-            <button className={`dock-btn ${off ? 'opacity-40' : ''}`} data-on={on} aria-label={`Launch ${info.name} (${info.key})`} onClick={() => game.startAiming(wp)}>
-              <Icon size={17} className={wp === 'strike' ? '' : 'text-[#c8ff4a]'} />
-              <span className={`text-[0.66rem] font-black tabular-nums ${broke ? 'text-blood' : 'text-gold'}`}>{fmt(info.cost)}</span>
+            <button className={`dock-btn ${off ? 'opacity-40' : ''}`} data-on={on} aria-label={`Launch ${info.name}${info.key ? ` (${info.key})` : ''}`} onClick={() => game.startAiming(wp)}>
+              <Icon size={17} style={{ color: info.tint ?? (info.size ? '#c8ff4a' : undefined) }} />
+              <span className={`text-[0.66rem] font-black tabular-nums ${broke ? 'text-blood' : 'text-gold'}`}>{fmt(cost)}</span>
               <span className="absolute right-1 top-0.5 text-[0.5rem] font-black text-mute">{info.key}</span>
-              {!off && wait > 0 && <span className="absolute inset-x-1 bottom-0.5 h-0.5 rounded bg-white/15"><span className="block h-full rounded bg-white/60" style={{ width: `${100 - (wait / B.SILO_RELOAD) * 100}%` }} /></span>}
+              {!off && wait > 0 && <span className="absolute inset-x-1 bottom-0.5 h-0.5 rounded bg-white/15"><span className="block h-full rounded bg-white/60" style={{ width: `${Math.max(0, 100 - (wait / (B.SILO_RELOAD * p.mods.reload)) * 100)}%` }} /></span>}
             </button>
             <div className="tip bottom-full left-1/2 mb-2 w-64 -translate-x-1/2 group-hover:block">
-              <div className="text-sm font-black">{info.name} <span className="text-gold">· {fmt(info.cost)} gold</span></div>
+              <div className="text-sm font-black">{info.name} <span className="text-gold">· {fmt(cost)} gold</span></div>
               <p className="mt-1 text-xs leading-snug text-mute">{info.blurb}</p>
-              <p className="mt-1 text-[0.65rem] font-bold text-mute">Blast radius {info.radius}px · air defence stops it {Math.round(info.hit * 100)}% of the time</p>
+              <p className="mt-1 text-[0.65rem] font-bold text-mute">Radius {blastRadius(game.state, PLAYER_ID, wp)}px · {info.hit ? `an air defence shot stops it ${Math.round((info.hit / p.mods.dodge) * 100)}% of the time` : 'cannot be intercepted'}</p>
               <p className="mt-1 text-[0.65rem] font-bold text-gold">{off ? 'Needs a missile silo (S)' : wait > 0 ? `Silos ready in ${Math.ceil(wait)} s` : 'Ready to launch'}</p>
             </div>
           </div>
@@ -426,14 +475,25 @@ export function WeaponBar({ game }: { game: Game }) {
   )
 }
 
+const TABS = ['Economy', 'Military', 'Strategic', 'Missiles'] as const
+
 export function Dock({ game }: { game: Game }) {
+  const p = game.player
+  const [tab, setTab] = useState<(typeof TABS)[number]>('Economy')
+  // A hotkey or an armed weapon brings its own tab forward.
+  const active = game.placing ? BUILDINGS[game.placing.type].group : game.aiming ? 'Missiles' : tab
   return (
     <div className="panel pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-3 py-2">
       <ArmyDock game={game} />
       <div className="h-9 w-px bg-white/10" />
-      <BuildBar game={game} />
+      <div className="flex flex-col gap-1 xl:min-w-[39.9rem]">
+        <div className="flex gap-1" role="tablist">
+          {TABS.map((t) => <button key={t} role="tab" aria-selected={active === t} className="ibtn !h-5 flex-1 px-2 text-[0.62rem] font-black" data-on={active === t} onClick={() => { game.cancelPlacing(); game.cancelAiming(); setTab(t) }}>{t}</button>)}
+        </div>
+        {active === 'Missiles' ? <WeaponBar game={game} /> : <BuildBar game={game} group={active} />}
+      </div>
       <div className="h-9 w-px bg-white/10" />
-      <WeaponBar game={game} />
+      <button className="dock-btn w-16" disabled={p.troops < B.MIN_ATTACK} title="Send troops into all free land on your border (Enter)" onClick={() => game.expand()}><Hammer size={16} /><span className="text-[0.6rem] font-black text-mute">Expand</span></button>
     </div>
   )
 }

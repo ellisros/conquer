@@ -3,7 +3,10 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/montserrat'
 import './index.css'
 import { sound } from './audio/sound'
+import { setDisplay } from './game/display'
 import { App } from './ui/App'
+
+setDisplay({}) // applies the saved interface size
 
 // Audio may only start after a user gesture; every button also gets a soft click.
 window.addEventListener('pointerdown', (e) => {

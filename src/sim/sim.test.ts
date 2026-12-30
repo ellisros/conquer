@@ -368,7 +368,7 @@ describe('boats, pockets and goals', () => {
     expect(s.events.find((e) => e.kind === 'loot')!.n).toBeGreaterThanOrEqual(777)
     expect(s.events.some((e) => e.kind === 'goal')).toBe(true)
     expect(s.empires[0].gold).toBeGreaterThan(g0 + 777)
-    expect(s.goals.filter((g) => !g.done).length).toBe(3)
+    expect(s.goals.filter((g) => !g.done).length).toBe(4) // three conquest goals and one about the nation
   })
 })
 
@@ -531,7 +531,7 @@ describe('achievements', () => {
     expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(ACHIEVEMENTS.length)
     const world = flatWorld()
     const s = duel(world)
-    const c = { e: s.empires[0], s, land: world.landCount, t: {}, career: { matches: 0, wins: 0, kills: 0, launches: 0 }, speed: 1, troopPct: 50 }
+    const c = { e: s.empires[0], s, land: world.landCount, t: {}, career: { matches: 0, wins: 0, kills: 0, launches: 0, techs: 0 }, speed: 1, troopPct: 50 }
     const none = due(c, new Set())
     s.empires[0].gold = 60000
     const rich = due(c, new Set()).map((a) => a.id)

@@ -1,4 +1,4 @@
-import { generateWorld } from './generate'
+import { SHAPES, generateWorld } from './generate'
 import type { World, WorldRaw } from './types'
 import { buildFromRaw } from './world'
 
@@ -14,6 +14,12 @@ export const MAPS: MapInfo[] = [
   { id: 'north-america', name: 'North America', blurb: 'Big plains, Caribbean islands' },
   { id: 'asia', name: 'Asia', blurb: 'Giants and island chains' },
   { id: 'random', name: 'Random World', blurb: 'A new planet every match' },
+  { id: 'pangaea', name: 'Pangaea', blurb: 'One supercontinent, no escape' },
+  { id: 'archipelago', name: 'Archipelago', blurb: 'Hundreds of islands' },
+  { id: 'twin', name: 'Twin Continents', blurb: 'Two landmasses, one strait' },
+  { id: 'ring', name: 'The Ring', blurb: 'Land around an inner sea' },
+  { id: 'lakes', name: 'Lakelands', blurb: 'Endless land full of holes' },
+  { id: 'fjords', name: 'Fjords', blurb: 'Coast everywhere you look' },
 ]
 
 const loaders: Record<string, () => Promise<{ default: WorldRaw }>> = {
@@ -25,9 +31,11 @@ const loaders: Record<string, () => Promise<{ default: WorldRaw }>> = {
 
 const cache = new Map<string, World>()
 
-/** `seed` only matters for the random world. */
+export const isGenerated = (id: string) => id in SHAPES
+
+/** `seed` only matters for generated worlds. */
 export async function loadWorld(id: string, seed = 1): Promise<World> {
-  if (id === 'random') return generateWorld(seed)
+  if (isGenerated(id)) return generateWorld(seed, id)
   const hit = cache.get(id)
   if (hit) return hit
   const load = loaders[id]

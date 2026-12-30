@@ -1,4 +1,6 @@
-import type { Empire, GameState } from '../sim/types'
+import { BUILDINGS, WEAPON_INFO } from '../sim/balance'
+import { MODES, OPS, SCENARIOS, TECHS, TECH_BRANCHES, TRAITS } from '../sim/content'
+import { BUILDING_TYPES, MAX_LEVEL, WEAPONS, type Empire, type GameState } from '../sim/types'
 
 /** Career achievements, kept across matches in localStorage. */
 
@@ -11,6 +13,8 @@ export interface AchCtx {
   /** per-match counters kept by the game from events and player actions */
   t: Record<string, number>
   career: Career
+  /** scenarios, modes, maps and traits ever won */
+  won?: Set<string>
   speed: number
   troopPct: number
 }
@@ -58,6 +62,55 @@ const MAP_NAMES: [string, string, string][] = [
   ['north-america', 'North America', 'Manifest Destiny'],
   ['asia', 'Asia', 'Mandate of Heaven'],
   ['random', 'a Random World', 'Strange New Worlds'],
+  ['pangaea', 'Pangaea', 'All As One'],
+  ['archipelago', 'the Archipelago', 'Ten Thousand Shores'],
+  ['twin', 'the Twin Continents', 'Both Sides Now'],
+  ['ring', 'the Ring', 'Lord of the Ring'],
+  ['lakes', 'the Lakelands', 'Still Waters'],
+  ['fjords', 'the Fjords', 'Salt and Stone'],
+]
+
+const NEW_BUILDINGS: Partial<Record<(typeof BUILDING_TYPES)[number], [string, string]>> = {
+  farm: ['Green Thumb', 'Breadbasket'], market: ['Open for Business', 'Bazaar'], bank: ['Safe Deposit', 'Too Big to Fail'], university: ['Freshman', 'Ivy League'],
+  hospital: ['First Aid', 'Red Cross'], fortress: ['Keep', 'Citadel'], shipyard: ['Launch Party', 'Armada Works'], plant: ['Lights On', 'High Voltage'],
+  hq: ['Officer Class', 'War Room'], radar: ['Blip', 'Eyes Everywhere'], monument: ['Say Cheese', 'Seven Wonders'], arsenal: ['Stockpile', 'Merchant of Death'],
+}
+const NEW_WEAPONS: Partial<Record<(typeof WEAPONS)[number], string>> = {
+  cluster: 'Party Favours', buster: 'Knock Knock', emp: 'Lights Out', neutron: 'Nobody Home', fire: 'Some Like It Hot', airdrop: 'Death from Above', laser: 'Eye in the Sky', mirv: 'One for Everyone',
+}
+const OP_NAMES: Record<string, string> = {
+  steal: 'Bank Heist', sabotage: 'Loose Screw', unrest: 'Rabble Rouser', blueprints: 'Copycat', poison: 'Bad Soup', defect: 'Better Offer', counterfeit: 'Funny Money', decapitate: 'Headless',
+  blackout: 'Who Turned Out the Lights', plans: 'Open Secret', flag: 'It Was Them', embezzle: 'Creative Accounting',
+}
+const branchDone = (c: AchCtx, b: string) => TECHS.every((t) => t.branch !== b || c.e.techs.includes(t.id))
+const BRANCH_TITLES: Record<string, string> = { Economy: 'Invisible Hand', Society: 'Social Contract', Warfare: 'Art of War', Fortification: 'Stone Cold', Navy: 'Rule the Waves', Rocketry: 'It Is Rocket Science', Intrigue: 'Eminence Grise' }
+
+const NATION: Achievement[] = [
+  ...Object.entries(NEW_BUILDINGS).flatMap(([t, names]) => [1, 5].map((n, i) => {
+    const type = t as (typeof BUILDING_TYPES)[number]
+    return { id: `${type}-${n}`, name: names[i], text: n === 1 ? `Own a ${BUILDINGS[type].name.toLowerCase()}` : `Own 5 of the building "${BUILDINGS[type].name}"`, cat: 'Building', check: (c: AchCtx) => c.e.counts[type] >= n }
+  })),
+  ...Object.entries(NEW_WEAPONS).map(([w, name]) => ({ id: `fire-${w}`, name, text: `Launch: ${WEAPON_INFO[w as (typeof WEAPONS)[number]].name}`, cat: 'Missiles', check: (c: AchCtx) => tl(c, w) > 0 })),
+  { id: 'full-arsenal', name: 'Try Everything Once', text: 'Launch 8 different weapons in one match', cat: 'Missiles', check: (c) => ['strikes', 'atoms', 'hydrogens', ...WEAPONS].filter((k) => tl(c, k) > 0).length >= 8 },
+  ...TECH_BRANCHES.map((b) => ({ id: `branch-${b.toLowerCase()}`, name: BRANCH_TITLES[b], text: `Finish the ${b} branch`, cat: 'Science', check: (c: AchCtx) => branchDone(c, b) })),
+  ...OPS.map((o) => ({ id: `op-${o.id}`, name: OP_NAMES[o.id], text: `Pull off "${o.name}"`, cat: 'Spies', check: (c: AchCtx) => tl(c, `op-${o.id}`) > 0 })),
+  { id: 'caught-red', name: 'Amateur Hour', text: 'Have 3 operations fail in one match', cat: 'Spies', check: (c) => tl(c, 'opsFailed') >= 3 },
+  { id: 'counterspy', name: 'Counterintelligence', text: 'Catch a foreign spy', cat: 'Spies', check: (c) => tl(c, 'caught') > 0 },
+  { id: 'max-level', name: 'Maxed Out', text: 'Bring a building to the highest level', cat: 'Building', check: (c) => c.s.buildings.some((b) => b.owner === c.e.id && b.level >= MAX_LEVEL) },
+  { id: 'first-ally', name: 'Best Friends', text: 'Win an ally', cat: 'Diplomacy', check: (c) => tl(c, 'allies') > 0 },
+  { id: 'three-allies', name: 'Axis of Friendship', text: 'Have 3 allies at once', cat: 'Diplomacy', check: (c) => c.s.pacts.filter((p) => p.ally && (p.a === c.e.id || p.b === c.e.id)).length >= 3 },
+  { id: 'called-in', name: 'You Owe Me One', text: 'Call an ally into a war', cat: 'Diplomacy', check: (c) => tl(c, 'calls') > 0 },
+  { id: 'extortion', name: 'Nice Country You Have', text: 'Collect tribute', cat: 'Diplomacy', check: (c) => tl(c, 'tribute') > 0 },
+  { id: 'generous', name: 'Generous', text: 'Send 5 gifts in one match', cat: 'Diplomacy', check: (c) => tl(c, 'gifts') >= 5 },
+  { id: 'embargo', name: 'Trade War', text: 'Embargo a country', cat: 'Diplomacy', check: (c) => tl(c, 'embargoes') > 0 },
+  { id: 'beloved', name: 'Beloved', text: 'Reach an opinion of 90 with a country', cat: 'Diplomacy', check: (c) => c.s.empires.some((o) => o.alive && o.opinion >= 90) },
+  { id: 'hated', name: 'Global Villain', text: 'Be loathed (−50) by 5 living countries', cat: 'Diplomacy', check: (c) => c.s.empires.filter((o) => o.alive && o.opinion <= -50).length >= 5 },
+  { id: 'autopilot', name: 'Hands Off', text: 'Let the ministers run everything', cat: 'Fun', check: (c) => tl(c, 'autopilot') > 0 },
+  { id: 'cartographer', name: 'Cartographer', text: 'Look through every map mode', cat: 'Fun', check: (c) => tl(c, 'mapModes') >= 7 },
+  { id: 'overextended', name: 'Overextended', text: 'Hold 25% of the world and pay for it', cat: 'Land', check: (c) => c.e.pixels / c.land >= 0.25 },
+  { id: 'daily', name: 'Daily Bread', text: 'Win a daily challenge', cat: 'Victory', check: (c) => [...(c.won ?? [])].some((w) => w.startsWith('daily:')) },
+  ...MODES.filter((m) => m.id !== 'classic').map((m) => ({ id: `mode-${m.id}`, name: `Champion: ${m.name}`, text: `Win a match of ${m.name}`, cat: 'Victory', check: (c: AchCtx) => !!c.won?.has(`mode:${m.id}`) })),
+  ...SCENARIOS.map((sc) => ({ id: `scenario-${sc.id}`, name: sc.name, text: `Win the scenario "${sc.name}"`, cat: 'Scenarios', check: (c: AchCtx) => !!c.won?.has(sc.id) })),
 ]
 
 const ONE_OFFS: Achievement[] = [
@@ -109,6 +162,14 @@ const ONE_OFFS: Achievement[] = [
 export const ACHIEVEMENTS: Achievement[] = [
   ...ORIGINAL,
   ...ONE_OFFS,
+  ...NATION,
+  ...tier('Science', 'tech', ['Eureka', 'Curious', 'Enlightened', 'Polymath', 'Singularity'], [1, 5, 15, 30, 49], (n) => `Know ${n} technolog${n > 1 ? 'ies' : 'y'}`, (c) => c.e.techs.length),
+  ...tier('Science', 'ctech', ['Research Assistant', 'Tenured', 'Nobel Prize'], [50, 200, 1000], (n) => `Research ${n} technologies in total`, (c) => c.career.techs),
+  ...tier('Building', 'upgrade', ['Renovator', 'Contractor of the Year', 'Skyline', 'Perfectionist'], [1, 10, 30, 100], (n) => `Upgrade buildings ${n} time${n > 1 ? 's' : ''} in one match`, (c) => c.e.upgrades),
+  ...tier('Spies', 'ops', ['Agent', 'Spymaster', 'Shadow Government'], [3, 10, 25], (n) => `Succeed with ${n} spy operations in one match`, (c) => c.e.opsWon),
+  ...tier('Fun', 'events', ['Interesting Times', 'May You Live In Them', 'Act of God'], [3, 10, 20], (n) => `Live through ${n} world events that touch you in one match`, (c) => tl(c, 'events')),
+  ...tier('Scenarios', 'sc', ['Tourist', 'Campaigner', 'Living History'], [3, 8, 16], (n) => `Win ${n} different scenarios`, (c) => SCENARIOS.filter((x) => c.won?.has(x.id)).length),
+  ...tier('Victory', 'traitwins', ['Versatile', 'Shapeshifter'], [3, 10], (n) => `Win with ${n} different national traits`, (c) => TRAITS.filter((x) => c.won?.has(`trait:${x.id}`)).length),
   ...tier('Land', 'land', ['Homestead', 'Village Green', 'County Seat', 'Duchy', 'Realm', 'Dominion', 'Continental', 'Hemisphere'], [1000, 2500, 5000, 10000, 25000, 50000, 100000, 200000], (n) => `Hold ${fmt(n)} px of land`, (c) => c.e.pixels),
   ...tier('Land', 'share', ['A Speck on the Map', 'Noticeable', 'Regional Power', 'Major Player', 'Heavyweight', 'One Fifth', 'Hegemon', 'Nearly There'], [1, 2, 5, 10, 15, 20, 30, 38], (n) => `Hold ${pct(n)} of the world`, share),
   ...tier('Land', 'rank', ['Province', 'Kingdom', 'Empire State', 'Great Power', 'Superpower'], [1, 2, 3, 4, 5], (n) => `Reach rank ${['', 'Province', 'Kingdom', 'Empire', 'Great Power', 'Superpower'][n]}`, (c) => c.e.rank),
@@ -154,10 +215,10 @@ export const ACHIEVEMENTS: Achievement[] = [
 const KEY = 'conquer.achievements.v1'
 const CAREER = 'conquer.career.v1'
 
-export interface Career { matches: number; wins: number; kills: number; launches: number }
+export interface Career { matches: number; wins: number; kills: number; launches: number; techs: number }
 
 export function career(): Career {
-  const base = { matches: 0, wins: 0, kills: 0, launches: 0 }
+  const base = { matches: 0, wins: 0, kills: 0, launches: 0, techs: 0 }
   try { return { ...base, ...(JSON.parse(localStorage.getItem(CAREER) ?? '{}') as Partial<Career>) } } catch { return base }
 }
 
@@ -165,6 +226,15 @@ export function addCareer(k: keyof Career, n = 1) {
   const c = career()
   c[k] += n
   try { localStorage.setItem(CAREER, JSON.stringify(c)) } catch { /* not persisted */ }
+}
+
+const WON = 'conquer.won.v1'
+/** Everything ever won: scenario ids, "mode:…", "map:…", "trait:…", "daily:…". */
+export function wonList(): Set<string> {
+  try { return new Set(JSON.parse(localStorage.getItem(WON) ?? '[]') as string[]) } catch { return new Set() }
+}
+export function markWon(ids: string[]) {
+  try { localStorage.setItem(WON, JSON.stringify([...new Set([...wonList(), ...ids])])) } catch { /* not persisted */ }
 }
 
 export function unlocked(): Set<string> {

@@ -92,9 +92,8 @@ export function stepBoats(s: GameState, w: World, dt: number) {
     if (holder === b.owner) continue // our land already: troops walk home
     // Storm the beach, then fight inland like any front.
     setOwner(s, w, p, b.owner + 1)
-    const r = startAttack(s, w, b.owner, holder, b.troops)
+    startAttack(s, w, b.owner, holder, b.troops)
     e.landings++
     pushEvent(s, 'landed', b.owner, holder, Math.round(b.troops), b.lx, b.ly)
-    void r
   }
 }
