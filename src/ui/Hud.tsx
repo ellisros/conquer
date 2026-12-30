@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { SPEEDS, type Game } from '../game/game'
 import { B, BUILDINGS, RANKS, WEAPON_INFO, levelPower, type BuildingGroup } from '../sim/balance'
 import { costFor, rangeOf } from '../sim/buildings'
-import { MAP_MODES } from '../render/pixelView'
+import { MAP_LEGEND } from '../render/pixelView'
 import { HILL_TIME, KINGSLAYER_KILLS } from '../sim/content'
 import { blastRadius, weaponCost } from '../sim/missiles'
 import { modeOf, winShare } from '../sim/modes'
@@ -77,11 +77,11 @@ function ModeClock({ game }: { game: Game }) {
 export function Controls({ game, onStats, onMenu, onFind, onZoom, onSettings, onMinimap, minimap }: { game: Game; onStats: () => void; onMenu: () => void; onFind: () => void; onZoom: (f: number) => void; onSettings: () => void; onMinimap: () => void; minimap: boolean }) {
   return (
     <div className="panel pointer-events-auto flex items-center gap-1 p-1">
-      <button className="ibtn" title="Zoom out (-)" onClick={() => onZoom(1 / 1.5)}><Minus size={15} /></button>
-      <button className="ibtn" title="Zoom in (+)" onClick={() => onZoom(1.5)}><Plus size={15} /></button>
+      <button className="ibtn hidden sm:inline-grid" title="Zoom out (-)" onClick={() => onZoom(1 / 1.5)}><Minus size={15} /></button>
+      <button className="ibtn hidden sm:inline-grid" title="Zoom in (+)" onClick={() => onZoom(1.5)}><Plus size={15} /></button>
       <button className="ibtn" title="Find my country (H)" onClick={onFind}><Locate size={15} /></button>
       <button className="ibtn hidden xl:inline-grid" title="Minimap (M)" data-on={minimap} onClick={onMinimap}><MapIcon size={15} /></button>
-      <button className="ibtn gap-1 !inline-flex px-1.5 text-[0.62rem] font-black capitalize" title={`Map mode: ${game.mapMode} (V). ${MODE_HELP[game.mapMode]}`} data-on={game.mapMode !== 'countries'} onClick={() => game.cycleMapMode()}><Layers size={15} />{game.mapMode !== 'countries' && game.mapMode}</button>
+      <button className="ibtn gap-1 !inline-flex px-1.5 text-[0.62rem] font-black capitalize" title={`Map mode: ${game.mapMode} (V). ${MAP_LEGEND[game.mapMode] ?? 'Every country in its own colour.'}`} data-on={game.mapMode !== 'countries'} onClick={() => game.cycleMapMode()}><Layers size={15} />{game.mapMode !== 'countries' && game.mapMode}</button>
       <div className="mx-0.5 h-5 w-px bg-white/10" />
       <button className="ibtn" title="Pause (Space)" onClick={() => game.setPaused(!game.paused)}>{game.paused ? <Play size={15} /> : <Pause size={15} />}</button>
       {SPEEDS.map((s, i) => <button key={s} className="ibtn w-7 text-[0.7rem] font-black" title={`Speed ${s}× (${i + 1})`} data-on={!game.paused && game.speed === s} onClick={() => game.setSpeed(s)}>{s}×</button>)}
@@ -93,20 +93,18 @@ export function Controls({ game, onStats, onMenu, onFind, onZoom, onSettings, on
   )
 }
 
-const MODE_HELP: Record<(typeof MAP_MODES)[number], string> = {
-  countries: 'Every country in its own colour.', relations: 'Teal allies, green treaties, red wars, orange dislikes you.', strength: 'Green armies are weaker than yours, red ones stronger.',
-  wealth: 'Red earns the most.', science: 'Brighter knows more technologies.', traits: 'Same colour, same national trait.', terrain: 'The land without the paint.',
-}
+/** Phones start with the side panels folded. */
+const ROOMY = window.innerWidth >= 768
 
 export function Leaderboard({ game, onFly }: { game: Game; onFly: (x: number, y: number) => void }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(ROOMY)
   const { state, world } = game
   const ranked = [...state.empires].filter((e) => e.alive).sort((a, b) => b.pixels - a.pixels)
   const top = ranked.slice(0, 5)
   const myRank = ranked.indexOf(game.player) + 1
   if (!top.includes(game.player) && game.player.alive) top.push(game.player)
   return (
-    <div className="panel pointer-events-auto w-56 px-2.5 py-2">
+    <div className="panel pointer-events-auto w-[10.6rem] px-2.5 py-2 sm:w-56">
       <button className="flex w-full items-center justify-between" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="label muted">Leaderboard · {ranked.length} alive</span>
         {open ? <ChevronUp size={14} className="text-mute" /> : <ChevronDown size={14} className="text-mute" />}
@@ -150,11 +148,11 @@ function goalProgress(g: Goal, e: Empire, game: Game) {
 }
 
 export function Objectives({ game }: { game: Game }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(ROOMY)
   const goals = game.state.goals
   if (!goals.length || !game.player.alive) return null
   return (
-    <div className="panel pointer-events-auto w-56 px-2.5 py-2">
+    <div className="panel pointer-events-auto w-[10.6rem] px-2.5 py-2 sm:w-56">
       <button className="flex w-full items-center justify-between" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="label muted">Objectives · {game.state.goalsDone} done</span>
         {open ? <ChevronUp size={14} className="text-mute" /> : <ChevronDown size={14} className="text-mute" />}
@@ -347,8 +345,8 @@ export function InfoPanel({ game }: { game: Game }) {
         {b.type === 'factory' && <Row k="Rail links" v={links} />}
         {b.type === 'port' && <Row k="Trade ships at sea" v={state.ships.filter((s) => s.from === b.id).length} />}
         {b.type === 'city' && <Row k="Max population" v={`+${fmt(B.CITY_POP * levelPower(b.level) * state.empires[b.owner].mods.city * state.empires[b.owner].mods.pop)}`} />}
-        {own && b.level < MAX_LEVEL && <button className="btn btn-gold mt-1" disabled={game.player.gold < game.upgradeCost(b)} title={`Each level adds ${B.LEVEL_POWER * 100}% of the building's effect (.)`} onClick={() => game.upgrade(b.id)}><ArrowUpCircle size={14} /> Level {b.level + 1} · {fmt(game.upgradeCost(b))}g</button>}
-        {own && <button className="btn btn-red mt-1" onClick={() => game.demolish(b.id)}><Trash2 size={14} /> Demolish · +{Math.round(BUILDINGS[b.type].base * BUILDINGS[b.type].growth ** Math.max(0, state.empires[b.owner].counts[b.type] - 1) * B.DEMOLISH_REFUND)}g</button>}
+        {own && b.level < MAX_LEVEL && <button className="btn btn-gold mt-1" disabled={game.player.gold < game.upgradeCost(b)} title={`Each level adds ${B.LEVEL_POWER * 100}% of the building's effect (.)`} onClick={() => game.upgrade(b.id)}><ArrowUpCircle size={14} /> Level {b.level + 1} · {fmt(game.upgradeCost(b))} gold</button>}
+        {own && <button className="btn btn-red mt-1" onClick={() => game.demolish(b.id)}><Trash2 size={14} /> Demolish · +{Math.round(BUILDINGS[b.type].base * BUILDINGS[b.type].growth ** Math.max(0, state.empires[b.owner].counts[b.type] - 1) * B.DEMOLISH_REFUND)} gold</button>}
         {!own && game.player.alive && go('Attack')}
       </div>
     )
@@ -379,7 +377,7 @@ export function InfoPanel({ game }: { game: Game }) {
 export function BuildBar({ game, group }: { game: Game; group: BuildingGroup }) {
   const p = game.player
   return (
-    <div className="flex items-stretch gap-1">
+    <div className="flex flex-wrap items-stretch justify-center gap-1 sm:justify-start">
       {BUILDING_TYPES.filter((t) => BUILDINGS[t].group === group).map((t) => {
         const info = BUILDINGS[t]
         const cost = costFor(game.state, PLAYER_ID, t)
@@ -416,19 +414,19 @@ export function ArmyDock({ game }: { game: Game }) {
   const offer = game.hireOffer
   const share = Math.round(p.armyShare * 100)
   return (
-    <div className="flex items-center gap-3">
-      <label className="flex w-36 flex-col gap-0.5" title="Army share: the part of your population kept under arms. Higher trains more troops; the rest work and pay taxes.">
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <label className="flex min-w-0 flex-1 flex-col sm:w-36 sm:flex-none gap-0.5" title="Army share: the part of your population kept under arms. Higher trains more troops; the rest work and pay taxes.">
         <span className="flex items-baseline justify-between"><span className="label muted">Army</span><span className="text-xs font-black tabular-nums text-sky">{share}%</span></span>
         <input type="range" min={10} max={70} step={5} value={share} onChange={(e) => game.setArmyShare(+e.target.value / 100)} aria-label="Army share" />
         <span className="text-[0.58rem] font-bold text-mute">{share <= 25 ? 'Economy first' : share >= 50 ? 'War footing' : 'Balanced'}</span>
       </label>
-      <label className="flex w-36 flex-col gap-0.5" title="Troops sent with each attack or boat">
-        <span className="flex items-baseline justify-between"><span className="label muted">Send</span><span className="text-xs font-black tabular-nums text-sky">{game.troopPct}% · {fmt(game.commit())}</span></span>
+      <label className="flex min-w-0 flex-1 flex-col sm:w-36 sm:flex-none gap-0.5" title="Troops sent with each attack or boat">
+        <span className="flex items-baseline justify-between"><span className="label muted">Send</span><span className="whitespace-nowrap text-[0.66rem] font-black tabular-nums text-sky sm:text-xs">{game.troopPct}% · {fmt(game.commit())}</span></span>
         <input type="range" min={5} max={100} step={5} value={game.troopPct} onChange={(e) => game.setTroopPct(+e.target.value)} aria-label="Troops to send" />
         <span className="text-[0.58rem] font-bold text-mute">Boats {game.boatsOut}/{game.boatCap}</span>
       </label>
       <div className="group relative">
-        <button className="dock-btn w-16" disabled={offer.troops < 10 || p.gold < offer.cost} onClick={() => game.hire()} aria-label="Hire mercenaries">
+        <button className="dock-btn w-12! shrink-0 sm:w-16!" disabled={offer.troops < 10 || p.gold < offer.cost} onClick={() => game.hire()} aria-label="Hire mercenaries">
           <UserPlus size={16} />
           <span className="text-[0.62rem] font-black tabular-nums text-gold">{fmt(offer.cost)}</span>
         </button>
@@ -446,7 +444,7 @@ export function WeaponBar({ game }: { game: Game }) {
   const p = game.player
   const wait = game.siloWait
   return (
-    <div className="flex items-stretch gap-1">
+    <div className="flex flex-wrap items-stretch justify-center gap-1 sm:justify-start">
       {WEAPONS.map((wp) => {
         const info = WEAPON_INFO[wp]
         const Icon = WICON[wp]
@@ -483,17 +481,18 @@ export function Dock({ game }: { game: Game }) {
   // A hotkey or an armed weapon brings its own tab forward.
   const active = game.placing ? BUILDINGS[game.placing.type].group : game.aiming ? 'Missiles' : tab
   return (
-    <div className="panel pointer-events-auto flex flex-wrap items-center justify-center gap-3 px-3 py-2">
-      <ArmyDock game={game} />
-      <div className="h-9 w-px bg-white/10" />
-      <div className="flex flex-col gap-1 xl:min-w-[39.9rem]">
+    <div className="panel pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-x-3 gap-y-2 px-3 py-2">
+      <div className="flex w-full items-center gap-2 sm:w-auto">
+        <ArmyDock game={game} />
+        <button className="dock-btn w-12! shrink-0 sm:w-16!" disabled={p.troops < B.MIN_ATTACK} title="Send troops into all free land on your border (Enter)" onClick={() => game.expand()}><Hammer size={16} /><span className="text-[0.6rem] font-black text-mute">Expand</span></button>
+      </div>
+      <div className="hidden h-9 w-px bg-white/10 xl:block" />
+      <div className="flex min-w-0 flex-col gap-1 xl:min-w-[39.9rem]">
         <div className="flex gap-1" role="tablist">
           {TABS.map((t) => <button key={t} role="tab" aria-selected={active === t} className="ibtn !h-5 flex-1 px-2 text-[0.62rem] font-black" data-on={active === t} onClick={() => { game.cancelPlacing(); game.cancelAiming(); setTab(t) }}>{t}</button>)}
         </div>
         {active === 'Missiles' ? <WeaponBar game={game} /> : <BuildBar game={game} group={active} />}
       </div>
-      <div className="h-9 w-px bg-white/10" />
-      <button className="dock-btn w-16" disabled={p.troops < B.MIN_ATTACK} title="Send troops into all free land on your border (Enter)" onClick={() => game.expand()}><Hammer size={16} /><span className="text-[0.6rem] font-black text-mute">Expand</span></button>
     </div>
   )
 }

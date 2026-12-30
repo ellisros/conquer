@@ -39,7 +39,7 @@ export function NationBar({ game, tab, open }: { game: Game; tab: NationTab | nu
       {NATION_TABS.map((t) => (
         <button key={t.id} className="pill pointer-events-auto relative cursor-pointer hover:brightness-125" data-on={tab === t.id} title={t.key ? `${t.name} (${t.key})` : t.name} onClick={() => open(tab === t.id ? null : t.id)}>
           <t.icon size={13} className={tab === t.id ? 'text-gold' : 'text-sky'} />{t.name}
-          {sub[t.id] && <span className="font-bold tabular-nums text-mute">{sub[t.id]}</span>}
+          {sub[t.id] && <span className="hidden font-bold sm:inline tabular-nums text-mute">{sub[t.id]}</span>}
           {alert[t.id] && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-gold ring-2 ring-black/60" aria-label="Decision waiting" />}
         </button>
       ))}
@@ -54,9 +54,10 @@ export function NationBar({ game, tab, open }: { game: Game; tab: NationTab | nu
 
 export function NationPanel({ game, tab, setTab }: { game: Game; tab: NationTab; setTab: (t: NationTab | null) => void }) {
   return (
-    <section className="panel pop-in pointer-events-auto flex max-h-full min-h-0 w-[min(27rem,94vw)] flex-col p-3" aria-label="Nation">
-      <div className="mb-2 flex items-center gap-1">
-        {NATION_TABS.map((t) => <button key={t.id} className="ibtn flex-1 text-[0.66rem] font-black" data-on={tab === t.id} onClick={() => setTab(t.id)}>{t.name}</button>)}
+    <section className="panel bg-panel! pop-in pointer-events-auto flex max-h-full min-h-0 w-[min(27rem,94vw)] flex-col p-3" aria-label="Nation">
+      <div className="mb-2 flex items-center justify-between gap-1">
+        <b className="text-sm sm:hidden">{NATION_TABS.find((t) => t.id === tab)!.name}</b>
+        {NATION_TABS.map((t) => <button key={t.id} className="ibtn hidden flex-1 text-[0.66rem] font-black sm:inline-grid" data-on={tab === t.id} onClick={() => setTab(t.id)}>{t.name}</button>)}
         <button className="ibtn" onClick={() => setTab(null)} aria-label="Close"><X size={14} /></button>
       </div>
       <div className="min-h-0 overflow-y-auto pr-1" style={{ touchAction: 'pan-y' }}>

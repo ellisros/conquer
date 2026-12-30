@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Game } from '../game/game'
 import { sound } from '../audio/sound'
-import { PixelView } from '../render/pixelView'
+import { MAP_LEGEND, PixelView } from '../render/pixelView'
 import { BUILDINGS, WEAPON_INFO } from '../sim/balance'
 import { BUILDING_TYPES, WEAPONS } from '../sim/types'
 import { BannerView, OfferCard, Controls, Dock, Feed, Fronts, InfoPanel, Leaderboard, Objectives, SpawnPanel, ToastView, Tooltip, TopBar, type Tip } from './Hud'
@@ -145,7 +145,9 @@ export function GameScreen({ game, onQuit, onRematch, onAgain }: { game: Game; o
           <Controls game={game} onStats={() => setStatsOpen(true)} onMenu={() => openMenu(true)} onFind={find} onZoom={(f) => viewRef.current?.zoomBy(f)} onSettings={() => setSettings(true)} onMinimap={toggleMini} minimap={mini} />
         </div>
         {!game.spawning && game.player.alive && <NationBar game={game} tab={tab} open={setTab} />}
-        <div className="pointer-events-none absolute inset-x-0 top-24 flex justify-center"><BannerView game={game} onFly={fly} /></div>
+        <div className="pointer-events-none absolute inset-x-0 top-44 flex justify-center xl:top-24">
+          <BannerView game={game} onFly={fly} />
+        </div>
         {game.spawning && <SpawnPanel game={game} onRandom={() => {
           const w = game.world
           for (let i = 0; i < 400; i++) {
@@ -156,13 +158,14 @@ export function GameScreen({ game, onQuit, onRematch, onAgain }: { game: Game; o
         }} />}
         <div className="flex min-h-0 flex-1 items-start justify-between gap-2">
           {!game.spawning && (tab && game.player.alive ? <NationPanel game={game} tab={tab} setTab={setTab} /> : <div className="flex flex-col gap-2"><Objectives game={game} />{display.feed && <Feed game={game} onFly={fly} />}</div>)}
-          <div className="ml-auto flex max-h-full min-h-0 flex-col items-end gap-2">
+          <div className={`ml-auto max-h-full min-h-0 flex-col items-end gap-2 ${tab ? 'hidden md:flex' : 'flex'}`}>
             <Leaderboard game={game} onFly={fly} />
             <InfoPanel game={game} />
           </div>
         </div>
         <div className="flex flex-col items-center gap-1.5">
           <ToastView game={game} />
+          {MAP_LEGEND[game.mapMode] && !game.spawning && <div className="pill text-center">{MAP_LEGEND[game.mapMode]}</div>}
           {game.placing && <div className="panel px-3 py-1 text-xs font-bold text-gold">Click your land to place a {BUILDINGS[game.placing.type].name} · hold Shift to place several · Esc to cancel</div>}
           {game.aiming && <div className="panel px-3 py-1 text-xs font-bold text-[#ff8a6a]">Click a target for your {WEAPON_INFO[game.aiming.weapon].name} · blue rings are enemy air defence · Esc to cancel</div>}
           {!game.spawning && <OfferCard game={game} />}

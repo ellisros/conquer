@@ -33,6 +33,15 @@ export interface Scene {
 
 export const MAP_MODES = ['countries', 'relations', 'strength', 'wealth', 'science', 'traits', 'terrain'] as const
 export type MapMode = (typeof MAP_MODES)[number]
+/** What the colours of each map mode mean. */
+export const MAP_LEGEND: Partial<Record<MapMode, string>> = {
+  relations: 'Teal: ally · green: treaty · red: at war with you · orange: dislikes you · grey: neutral',
+  strength: 'Green: weaker than you · yellow: your equal · red: twice your army',
+  wealth: 'Green: highest income · red: lowest',
+  science: 'Brighter: more technologies',
+  traits: 'Same colour: same national trait',
+  terrain: 'The land itself, borders only',
+}
 
 export interface ViewHandlers {
   onHover?: (x: number, y: number, clientX: number, clientY: number) => void
