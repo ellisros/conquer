@@ -16,8 +16,8 @@ function route(s: GameState, w: World, a: Building, b: Building): number[] | nul
   if (cache.has(key)) return cache.get(key)!
   const c0 = oceanCellNear(w, a.x, a.y), c1 = oceanCellNear(w, b.x, b.y)
   let pts: number[] | null = null
-  if (c0 >= 0 && c1 >= 0) {
-    const path = astar(w.navW, w.navH, c0, c1, (c) => w.nav[c] === 1, 60000)
+  if (c0 >= 0 && c1 >= 0 && w.nav[c0] === w.nav[c1]) {
+    const path = astar(w.navW, w.navH, c0, c1, (c) => w.nav[c] > 0, 60000)
     if (path) {
       pts = [a.x, a.y]
       for (const c of path) pts.push((c % w.navW) * NAV_CELL + NAV_CELL / 2, ((c / w.navW) | 0) * NAV_CELL + NAV_CELL / 2)
@@ -29,13 +29,23 @@ function route(s: GameState, w: World, a: Building, b: Building): number[] | nul
   return pts
 }
 
+const MAX_TRIP = 2200
+
 export function launchShip(s: GameState, w: World, from: Building): boolean {
-  const ports = s.buildings.filter((p) => p.type === 'port' && p !== from)
-  if (!ports.length) return false
-  const d = (p: Building) => Math.hypot(p.x - from.x, p.y - from.y)
-  const foreign = ports.filter((p) => p.owner !== from.owner && d(p) < 2200).sort((x, y) => d(x) - d(y)).slice(0, 5)
-  const own = ports.filter((p) => p.owner === from.owner && d(p) < 2200)
-  const pool = foreign.length ? foreign : own
+  const ports = s.byType.port
+  if (ports.length < 2) return false
+  // The five nearest foreign ports, by insertion; own ports only when there are no foreign ones.
+  const near: { p: Building; d: number }[] = []
+  for (const p of ports) {
+    if (p.owner === from.owner) continue
+    const d = Math.hypot(p.x - from.x, p.y - from.y)
+    if (d >= MAX_TRIP || (near.length === 5 && d >= near[4].d)) continue
+    let i = near.length
+    while (i > 0 && near[i - 1].d > d) i--
+    near.splice(i, 0, { p, d })
+    if (near.length > 5) near.pop()
+  }
+  const pool = near.length ? near.map((n) => n.p) : ports.filter((p) => p !== from && p.owner === from.owner && Math.hypot(p.x - from.x, p.y - from.y) < MAX_TRIP)
   // Try a few partners until one has a sea route.
   for (let tries = 0; tries < 3 && pool.length; tries++) {
     const to = pool.splice(Math.floor(draw(s) * pool.length), 1)[0]
@@ -67,8 +77,8 @@ export function moveAlong(ship: { route: number[]; dist: number; x: number; y: n
 }
 
 export function stepTrade(s: GameState, w: World, dt: number) {
-  for (const b of s.buildings) {
-    if (b.type !== 'port' || s.time < b.nextShip) continue
+  for (const b of s.byType.port) {
+    if (s.time < b.nextShip) continue
     const active = s.ships.filter((sh) => sh.from === b.id).length
     b.nextShip = s.time + B.PORT_SHIP_INTERVAL
     if (active >= 1) continue
@@ -78,7 +88,7 @@ export function stepTrade(s: GameState, w: World, dt: number) {
     ship.dist += B.SHIP_SPEED * dt
     if (ship.dist >= ship.len) {
       s.ships.splice(s.ships.indexOf(ship), 1)
-      const to = s.buildings.find((b) => b.id === ship.to)
+      const to = s.byId.get(ship.to)
       const foreign = !!to && to.owner !== ship.owner
       const reward = Math.round((B.TRADE_BASE + ship.len * B.TRADE_PER_PX) * (foreign ? 1.5 : 1))
       s.empires[ship.owner].gold += reward

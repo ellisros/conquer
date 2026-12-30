@@ -42,9 +42,8 @@ function settleBuildings(s: GameState, w: World) {
     if (o && o - 1 !== b.owner) { b.owner = o - 1; b.t0 = s.time; changed = true }
   }
   if (changed) {
-    const ids = new Set(s.buildings.map((b) => b.id))
-    s.rails = s.rails.filter((r) => ids.has(r.a) && ids.has(r.b) && s.buildings.find((b) => b.id === r.a)!.owner === r.owner && s.buildings.find((b) => b.id === r.b)!.owner === r.owner)
-    s.ships = s.ships.filter((sh) => ids.has(sh.from) && ids.has(sh.to) && s.buildings.find((b) => b.id === sh.from)!.owner === sh.owner)
+    s.rails = s.rails.filter((r) => s.byId.get(r.a)?.owner === r.owner && s.byId.get(r.b)?.owner === r.owner)
+    s.ships = s.ships.filter((sh) => s.byId.has(sh.to) && s.byId.get(sh.from)?.owner === sh.owner)
     reindexBuildings(s)
   }
 }

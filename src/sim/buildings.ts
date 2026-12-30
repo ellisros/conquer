@@ -16,7 +16,7 @@ function near(s: GameState, x: number, y: number, r: number): Building[] {
   const out: Building[] = []
   const y1 = Math.floor((y + r) / G), x1 = Math.floor((x + r) / G)
   for (let gy = Math.floor((y - r) / G); gy <= y1; gy++) for (let gx = Math.floor((x - r) / G); gx <= x1; gx++) {
-    const cell = s.bgrid?.get(gy * 4096 + gx)
+    const cell = s.bgrid.get(gy * 4096 + gx)
     if (cell) for (const b of cell) if ((b.x - x) ** 2 + (b.y - y) ** 2 <= r * r) out.push(b)
   }
   return out
@@ -24,26 +24,42 @@ function near(s: GameState, x: number, y: number, r: number): Building[] {
 
 export function reindexBuildings(s: GameState) {
   s.bgrid = new Map()
-  for (const b of s.buildings) {
-    const k = gkey(b.x, b.y)
-    const cell = s.bgrid.get(k)
-    if (cell) cell.push(b); else s.bgrid.set(k, [b])
-  }
+  s.byId = new Map()
+  s.byType = Object.fromEntries(BUILDING_TYPES.map((t) => [t, []])) as unknown as GameState['byType']
   s.postsBy = s.empires.map(() => [])
-  for (const e of s.empires) e.counts = { city: 0, factory: 0, port: 0, post: 0, barracks: 0, sam: 0, silo: 0 }
-  for (const b of s.buildings) {
-    s.empires[b.owner].counts[b.type]++
-    if (b.type === 'post') s.postsBy[b.owner].push(b)
-  }
+  for (const e of s.empires) for (const t of BUILDING_TYPES) e.counts[t] = 0
+  for (const b of s.buildings) addToIndex(s, b)
+}
+
+/** Every index lists buildings in `s.buildings` order, so adding one is just an append. */
+function addToIndex(s: GameState, b: Building) {
+  const k = gkey(b.x, b.y)
+  const cell = s.bgrid.get(k)
+  if (cell) cell.push(b); else s.bgrid.set(k, [b])
+  s.byId.set(b.id, b)
+  s.byType[b.type].push(b)
+  s.empires[b.owner].counts[b.type]++
+  if (b.type === 'post') s.postsBy[b.owner].push(b)
 }
 
 export const costFor = (s: GameState, empire: number, type: BuildingType) => buildingCost(type, s.empires[empire].counts[type])
 
-/** Open-ocean cell near a coastal pixel, if any (ports need real sea access). */
-export function oceanCellNear(w: World, x: number, y: number, radius = 3): number {
+const oceanMemo = new WeakMap<World, Int32Array>()
+const RADIUS = 3
+
+/** Open-ocean cell near a coastal pixel, or -1 (ports need real sea access). Remembered per grid cell. */
+export function oceanCellNear(w: World, x: number, y: number): number {
+  let memo = oceanMemo.get(w)
+  if (!memo) oceanMemo.set(w, (memo = new Int32Array(w.navW * w.navH).fill(-2)))
+  const c = ((y / NAV_CELL) | 0) * w.navW + ((x / NAV_CELL) | 0)
+  if (memo[c] === -2) memo[c] = findOcean(w, x, y)
+  return memo[c]
+}
+
+function findOcean(w: World, x: number, y: number): number {
   const cx = (x / NAV_CELL) | 0, cy = (y / NAV_CELL) | 0
   let best = -1, bd = Infinity
-  for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
+  for (let dy = -RADIUS; dy <= RADIUS; dy++) for (let dx = -RADIUS; dx <= RADIUS; dx++) {
     const nx = cx + dx, ny = cy + dy
     if (nx < 0 || ny < 0 || nx >= w.navW || ny >= w.navH) continue
     const c = ny * w.navW + nx
@@ -72,7 +88,7 @@ export function placeBuilding(s: GameState, w: World, empire: number, type: Buil
   }
   const b: Building = { id: s.nextId++, type, owner: empire, x, y, t0: s.time, nextShot: type === 'post' ? s.time + 1 : s.time, threatT: -1e9, threatX: x, threatY: y, nextShip: s.time + 4 + draw(s) * B.PORT_SHIP_INTERVAL }
   s.buildings.push(b)
-  reindexBuildings(s)
+  addToIndex(s, b)
   if (RAILED.has(type)) connectRails(s, w, b)
   pushEvent(s, 'built', empire, -1, BUILDING_TYPES.indexOf(type))
   return { ok: true }
@@ -106,8 +122,8 @@ export function buildingAt(s: GameState, x: number, y: number, slack = 3): Build
 
 /** Defence posts fire on enemy pixels that border their owner's land inside their radius. */
 export function stepPosts(s: GameState, w: World) {
-  for (const post of s.buildings) {
-    if (post.type !== 'post' || s.time < post.nextShot || s.time - post.threatT > 4) continue
+  for (const post of s.byType.post) {
+    if (s.time < post.nextShot || s.time - post.threatT > 4) continue
     post.nextShot = s.time + B.POST_INTERVAL
     const me = s.empires[post.owner]
     if (me.troops < B.POST_SHOT_COST) continue

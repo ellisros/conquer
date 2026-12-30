@@ -5,59 +5,68 @@ import { inCrater } from './missiles'
 import { setOwner } from './territory'
 import type { GameState } from './types'
 
-const scratch = new WeakMap<World, { comp: Int32Array; stack: Int32Array }>()
+/** Visit marks per world; every flood gets a fresh, ever-growing id so nothing needs clearing. */
+const scratch = new WeakMap<World, { seen: Int32Array; next: number }>()
 
 /**
  * Land pockets completely enclosed by one empire (no coast, no third party) collapse into it:
  * unclaimed holes, and cut-off enclaves of other countries smaller than half their territory.
- * One labelling pass over the land; cheap enough to run every few seconds.
+ *
+ * The topmost-leftmost pixel of a pocket always has its encloser on the left and above, so floods
+ * start only from such pixels along borders, and stop as soon as a region turns out not to be a pocket.
  */
 export function collapsePockets(s: GameState, w: World) {
   let sc = scratch.get(w)
-  if (!sc) scratch.set(w, (sc = { comp: new Int32Array(w.w * w.h), stack: new Int32Array(w.w * w.h) }))
-  const { comp, stack } = sc
-  comp.fill(-1)
+  if (!sc || sc.next > 2e9) scratch.set(w, (sc = { seen: new Int32Array(w.w * w.h), next: 1 }))
+  const { seen } = sc
   const { owner } = s
-  const land = w.land
+  const { land } = w
   const W = w.w, H = w.h
-  const annex = new Map<number, number>() // component -> new owner value
-  const info: { x: number; y: number; n: number; from: number; to: number }[] = []
   const OFF = [-1, 1, -W, W]
-  let c = 0
-  for (let p0 = 0; p0 < land.length; p0++) {
-    if (!w.land[p0] || comp[p0] >= 0) continue
-    const v = owner[p0]
-    let top = 0, size = 0, sx = 0, sy = 0, around = -2, open = false
-    stack[top++] = p0; comp[p0] = c
-    while (top) {
-      const p = stack[--top]
-      size++
-      const x = p % W, y = (p / W) | 0
-      sx += x; sy += y
-      if (x === 0 || y === 0 || x === W - 1 || y === H - 1) { open = true; continue }
-      for (let k = 0; k < 4; k++) {
-        const q = p + OFF[k]
-        if (!w.land[q]) { open = true; continue }
-        const o = owner[q]
-        if (o !== v) { if (around === -2) around = o; else if (around !== o) around = -1; continue }
-        if (comp[q] < 0) { comp[q] = c; stack[top++] = q }
+  const first = sc.next
+  const found: { px: number[]; min: number; x: number; y: number; from: number; to: number }[] = []
+  for (const taker of s.empires) {
+    if (!taker.alive) continue
+    const t = taker.id + 1
+    for (const e of taker.edge) {
+      const p0 = e + 1
+      if (p0 % W === 0 || p0 < W || !land[p0] || seen[p0] >= first) continue
+      const v = owner[p0]
+      if (v === t || owner[p0 - W] !== t) continue
+      const id = sc.next++
+      const px = [p0]
+      seen[p0] = id
+      let ok = true, min = p0, sx = 0, sy = 0
+      for (let head = 0; head < px.length && ok; head++) {
+        const p = px[head]
+        const x = p % W, y = (p / W) | 0
+        sx += x; sy += y
+        if (p < min) min = p
+        if (x === 0 || y === 0 || x === W - 1 || y === H - 1 || px.length > B.POCKET_MAX) { ok = false; break }
+        for (let k = 0; k < 4; k++) {
+          const q = p + OFF[k]
+          const o = owner[q]
+          if (!land[q] || (o !== v && o !== t)) { ok = false; break }
+          if (o !== v || seen[q] === id) continue
+          // Reached a region already ruled out: this one is part of it.
+          if (seen[q] >= first) { ok = false; break }
+          seen[q] = id; px.push(q)
+        }
       }
+      const n = px.length
+      if (!ok || (v === 0 && inCrater(s, sx / n, sy / n))) continue
+      if (v && !(n < s.empires[v - 1].pixels * 0.5 && n <= taker.pixels * 0.25)) continue
+      found.push({ px, min, x: Math.round(sx / n), y: Math.round(sy / n), from: v - 1, to: t - 1 })
     }
-    if (!open && around > 0 && size <= B.POCKET_MAX && !(v === 0 && inCrater(s, sx / size, sy / size))) {
-      const taker = s.empires[around - 1]
-      const ok = v === 0 ? true : size < s.empires[v - 1].pixels * 0.5 && size <= taker.pixels * 0.25
-      if (ok && taker.alive) { annex.set(c, around); info.push({ x: Math.round(sx / size), y: Math.round(sy / size), n: size, from: v - 1, to: around - 1 }) }
-    }
-    c++
   }
-  if (!annex.size) return
-  for (let p = 0; p < land.length; p++) {
-    const to = comp[p] >= 0 ? annex.get(comp[p]) : undefined
-    if (to !== undefined) setOwner(s, w, p, to)
-  }
-  for (const k of info) {
+  found.sort((a, b) => a.min - b.min)
+  // Annex in map order: edge lists, and so every later random pick from them, depend on it.
+  const cells = found.flatMap((k) => k.px.map((p) => ({ p, to: k.to + 1 }))).sort((a, b) => a.p - b.p)
+  for (const c of cells) setOwner(s, w, c.p, c.to)
+  for (const k of found) {
+    const n = k.px.length
     s.empires[k.to].pockets++
-    pushEvent(s, 'annex', k.to, k.from, k.n, k.x, k.y)
-    pushFx(s, { k: 'annex', x: k.x, y: k.y, n: k.n, c: k.to })
+    pushEvent(s, 'annex', k.to, k.from, n, k.x, k.y)
+    pushFx(s, { k: 'annex', x: k.x, y: k.y, n, c: k.to })
   }
 }

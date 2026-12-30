@@ -13,8 +13,8 @@ import { WEAPONS, type Building, type GameState, type Missile, type Weapon } fro
 /** The ready silo nearest to the target, or null if every silo is reloading. */
 export function readySilo(s: GameState, id: number, tx: number, ty: number): Building | null {
   let best: Building | null = null, bd = Infinity
-  for (const b of s.buildings) {
-    if (b.owner !== id || b.type !== 'silo' || b.nextShot > s.time) continue
+  for (const b of s.byType.silo) {
+    if (b.owner !== id || b.nextShot > s.time) continue
     const d = (b.x - tx) ** 2 + (b.y - ty) ** 2
     if (d < bd) { bd = d; best = b }
   }
@@ -24,7 +24,7 @@ export function readySilo(s: GameState, id: number, tx: number, ty: number): Bui
 /** Seconds until this empire's next silo is ready (0 = ready now, Infinity = no silos). */
 export function siloWait(s: GameState, id: number): number {
   let t = Infinity
-  for (const b of s.buildings) if (b.owner === id && b.type === 'silo') t = Math.min(t, Math.max(0, b.nextShot - s.time))
+  for (const b of s.byType.silo) if (b.owner === id) t = Math.min(t, Math.max(0, b.nextShot - s.time))
   return t
 }
 
@@ -55,8 +55,8 @@ export function launchMissile(s: GameState, w: World, id: number, weapon: Weapon
 function intercept(s: GameState, m: Missile): boolean {
   const r2 = B.SAM_RADIUS * B.SAM_RADIUS
   const hit = WEAPON_INFO[m.weapon].hit
-  for (const b of s.buildings) {
-    if (b.type !== 'sam' || b.owner === m.owner || b.nextShot > s.time) continue
+  for (const b of s.byType.sam) {
+    if (b.owner === m.owner || b.nextShot > s.time) continue
     if ((b.x - m.x1) ** 2 + (b.y - m.y1) ** 2 > r2) continue
     b.nextShot = s.time + B.SAM_RELOAD
     if (draw(s) >= hit) continue

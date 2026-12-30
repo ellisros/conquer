@@ -232,7 +232,10 @@ export interface GameState {
   /** runtime index: defence posts per empire */
   postsBy: Building[][]
   /** runtime index: buildings by 16px grid cell */
-  bgrid?: Map<number, Building[]>
+  bgrid: Map<number, Building[]>
+  /** runtime index: buildings by id and by type */
+  byId: Map<number, Building>
+  byType: Record<BuildingType, Building[]>
   rails: Rail[]
   ships: Ship[]
   boats: Boat[]

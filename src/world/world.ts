@@ -21,6 +21,7 @@ export function prepareWorld(id: string, name: string, w: number, h: number, lan
   const nav = new Uint8Array(navW * navH)
   const seen = new Uint8Array(navW * navH)
   const stack: number[] = []
+  let seas = 0
   for (let s = 0; s < nav.length; s++) {
     if (seen[s] || hits[s] > 2) continue
     const comp: number[] = []
@@ -36,7 +37,7 @@ export function prepareWorld(id: string, name: string, w: number, h: number, lan
         if (!seen[n] && hits[n] <= 2) { seen[n] = 1; stack.push(n) }
       }
     }
-    if (comp.length >= 300) for (const c of comp) nav[c] = 1
+    if (comp.length >= 300) { seas = Math.min(255, seas + 1); for (const c of comp) nav[c] = seas }
   }
 
   // Landmasses (8-connected).

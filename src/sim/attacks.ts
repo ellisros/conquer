@@ -4,7 +4,7 @@ import { pactWith } from './diplomacy'
 import { pushEvent } from './events'
 import { MinHeap } from './path'
 import { draw } from './rng'
-import { N4, N8, inBounds, setOwner, touches } from './territory'
+import { inner, inside, off8, setOwner, touches } from './territory'
 import type { Attack, GameState } from './types'
 
 export type ActionResult = { ok: true } | { ok: false; reason: string }
@@ -17,15 +17,12 @@ const targetVal = (a: Attack) => a.target + 1
  * clicked target that makes the wave lean that way while still widening. Fronts advance as clean, slightly organic waves instead of scattered pixels.
  */
 function pushPixel(s: GameState, w: World, a: Attack, p: number, depth: number) {
-  const x = p % w.w, y = (p / w.w) | 0
   const own = a.attacker + 1
+  const off = off8(w.w), safe = inner(w, p)
   let wrap = 0
-  for (const [dx, dy] of N4) {
-    const nx = x + dx, ny = y + dy
-    if (inBounds(w, nx, ny) && s.owner[ny * w.w + nx] === own) wrap++
-  }
+  for (let k = 0; k < 4; k++) if ((safe || inside(w, p, k)) && s.owner[p + off[k]] === own) wrap++
   let key = depth - wrap * 0.35 + draw(s) * 0.3
-  if (a.fx >= 0) key += B.FOCUS_PULL * Math.hypot(x - a.fx, y - a.fy)
+  if (a.fx >= 0) key += B.FOCUS_PULL * Math.hypot((p % w.w) - a.fx, ((p / w.w) | 0) - a.fy)
   const prev = a.queued!.get(p)
   if (prev !== undefined && prev <= key + 0.05) return
   a.queued!.set(p, key)
@@ -37,12 +34,12 @@ export function seedAttack(s: GameState, w: World, a: Attack) {
   a.heap = new MinHeap(); a.queued = new Map()
   const e = s.empires[a.attacker]
   const tv = targetVal(a)
+  const off = off8(w.w)
   for (const p of e.edge) {
-    const x = p % w.w, y = (p / w.w) | 0
-    for (const [dx, dy] of N8) {
-      const nx = x + dx, ny = y + dy
-      if (!inBounds(w, nx, ny)) continue
-      const q = ny * w.w + nx
+    const safe = inner(w, p)
+    for (let k = 0; k < 8; k++) {
+      if (!safe && !inside(w, p, k)) continue
+      const q = p + off[k]
       if (w.land[q] && s.owner[q] === tv) pushPixel(s, w, a, q, 0)
     }
   }
@@ -130,6 +127,7 @@ function stepAttack(s: GameState, w: World, a: Attack, dt: number): boolean {
   const def = a.target >= 0 ? s.empires[a.target] : null
   if (def && !def.alive) return false
   a.acc += captureRate(a.troops, !!def, a.queued!.size) * (1 + e.railBoost) * dt
+  const tv = targetVal(a)
   let n = Math.floor(a.acc)
   a.acc -= n
   while (n-- > 0 && a.troops > 0) {
@@ -153,11 +151,11 @@ function stepAttack(s: GameState, w: World, a: Attack, dt: number): boolean {
     a.captured++
     track(a, x, y)
     const depth = a.heap!.popDepth
-    for (const [dx, dy] of N8) {
-      const nx = x + dx, ny = y + dy
-      if (!inBounds(w, nx, ny)) continue
-      const q = ny * w.w + nx
-      if (w.land[q] && s.owner[q] === targetVal(a)) pushPixel(s, w, a, q, depth + (dx && dy ? 1.41 : 1))
+    const off = off8(w.w), safe = inner(w, p)
+    for (let k = 0; k < 8; k++) {
+      if (!safe && !inside(w, p, k)) continue
+      const q = p + off[k]
+      if (w.land[q] && s.owner[q] === tv) pushPixel(s, w, a, q, depth + (k < 4 ? 1 : 1.41))
     }
   }
   // A remnant under one soldier would crawl forever at ~0 px/s: send it home and end the front.

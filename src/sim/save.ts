@@ -5,7 +5,7 @@ import type { Empire, GameState } from './types'
 
 export interface SavedGame {
   v: 2
-  state: Omit<GameState, 'owner' | 'edgePos' | 'postsBy' | 'bgrid' | 'changed' | 'fx' | 'empires'> & { empires: Omit<Empire, 'edge'>[] }
+  state: Omit<GameState, 'owner' | 'edgePos' | 'postsBy' | 'bgrid' | 'byId' | 'byType' | 'changed' | 'fx' | 'empires'> & { empires: Omit<Empire, 'edge'>[] }
   /** alternating run lengths over the owner array: [value, run, value, run, ...] */
   ownerRle: number[]
 }
@@ -18,8 +18,8 @@ export function serialize(s: GameState): SavedGame {
     else { rle.push(cur, run); cur = s.owner[i]; run = 1 }
   }
   rle.push(cur, run)
-  const { owner: _o, edgePos: _e, postsBy: _p, bgrid: _g, changed: _c, fx: _f, empires, attacks, ...rest } = s
-  void _o; void _e; void _g; void _p; void _c; void _f
+  const { owner: _o, edgePos: _e, postsBy: _p, bgrid: _g, byId: _i, byType: _t, changed: _c, fx: _f, empires, attacks, ...rest } = s
+  void _o; void _i; void _t; void _e; void _g; void _p; void _c; void _f
   return {
     v: 2,
     ownerRle: rle,
@@ -40,6 +40,9 @@ export function deserialize(save: SavedGame, w: World): GameState {
     owner,
     edgePos: new Int32Array(owner.length).fill(-1),
     postsBy: [],
+    bgrid: new Map(),
+    byId: new Map(),
+    byType: {},
     changed: [],
     fx: [],
     fullRepaint: true,
@@ -50,7 +53,7 @@ export function deserialize(save: SavedGame, w: World): GameState {
     offers: save.state.offers ?? [],
     asks: save.state.asks ?? [],
     empires: save.state.empires.map((e) => ({ ...e, betrayedBy: e.betrayedBy ?? -1, launched: e.launched ?? 0, intercepts: e.intercepts ?? 0, edge: [] })),
-  } as GameState
+  } as unknown as GameState // reindexBuildings fills the building indexes
   rebuildTerritory(s, w)
   reindexBuildings(s)
   return s // attacks reseed themselves on their first step

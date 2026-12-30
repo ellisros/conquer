@@ -8,79 +8,89 @@ export class MinHeap {
   get size() { return this.keys.length }
 
   push(key: number, val: number, dep = 0) {
-    let i = this.keys.length
-    this.keys.push(key); this.vals.push(val); this.deps.push(dep)
+    const { keys, vals, deps } = this
+    let i = keys.length
+    keys.push(key); vals.push(val); deps.push(dep)
+    // Move a hole up instead of swapping: half the writes.
     while (i > 0) {
       const p = (i - 1) >> 1
-      if (this.keys[p] <= key) break
-      this.swap(i, p); i = p
+      if (keys[p] <= key) break
+      keys[i] = keys[p]; vals[i] = vals[p]; deps[i] = deps[p]
+      i = p
     }
+    keys[i] = key; vals[i] = val; deps[i] = dep
   }
 
   /** Removes and returns the smallest value; its depth lands in `popDepth`. */
   pop(): number {
-    const val = this.vals[0]
-    this.popDepth = this.deps[0]
-    const lk = this.keys.pop()!, lv = this.vals.pop()!, ld = this.deps.pop()!
-    const n = this.keys.length
+    const { keys, vals, deps } = this
+    const val = vals[0]
+    this.popDepth = deps[0]
+    const lk = keys.pop()!, lv = vals.pop()!, ld = deps.pop()!
+    const n = keys.length
     if (n > 0) {
-      this.keys[0] = lk; this.vals[0] = lv; this.deps[0] = ld
       let i = 0
       for (;;) {
         const l = 2 * i + 1, r = l + 1
-        let m = i
-        if (l < n && this.keys[l] < this.keys[m]) m = l
-        if (r < n && this.keys[r] < this.keys[m]) m = r
-        if (m === i) break
-        this.swap(i, m); i = m
+        if (l >= n) break
+        const m = r < n && keys[r] < keys[l] ? r : l
+        if (keys[m] >= lk) break
+        keys[i] = keys[m]; vals[i] = vals[m]; deps[i] = deps[m]
+        i = m
       }
+      keys[i] = lk; vals[i] = lv; deps[i] = ld
     }
     return val
   }
-
-  private swap(a: number, b: number) {
-    const k = this.keys[a]; this.keys[a] = this.keys[b]; this.keys[b] = k
-    const v = this.vals[a]; this.vals[a] = this.vals[b]; this.vals[b] = v
-    const d = this.deps[a]; this.deps[a] = this.deps[b]; this.deps[b] = d
-  }
 }
+
+// Search scratch, grown to the largest grid seen. A cell's entries count only if its stamp is current.
+let G = new Float64Array(0), FROM = new Int32Array(0), STAMP = new Int32Array(0), FLAG = new Uint8Array(0)
+let run = 0
+const OPEN = 1, BLOCKED = 2, CLOSED = 4
 
 /** A* on a w×h grid, 8-way moves. Returns cell indices start..goal, or null. */
 export function astar(w: number, h: number, start: number, goal: number, passable: (cell: number) => boolean, maxNodes = 80000): number[] | null {
   if (!passable(start) || !passable(goal)) return null
-  const g = new Map<number, number>()
-  const from = new Map<number, number>()
+  const size = w * h
+  if (G.length < size) { G = new Float64Array(size); FROM = new Int32Array(size); STAMP = new Int32Array(size); FLAG = new Uint8Array(size); run = 0 }
+  run++
+  /** Flags of a cell, asking `passable` once per search. */
+  const look = (c: number) => {
+    if (STAMP[c] !== run) { STAMP[c] = run; G[c] = Infinity; FROM[c] = -1; FLAG[c] = passable(c) ? OPEN : BLOCKED }
+    return FLAG[c]
+  }
   const open = new MinHeap()
   const gx = goal % w, gy = (goal / w) | 0
   const hEst = (c: number) => {
     const dx = Math.abs((c % w) - gx), dy = Math.abs(((c / w) | 0) - gy)
     return dx + dy + (Math.SQRT2 - 2) * Math.min(dx, dy)
   }
-  g.set(start, 0)
+  look(start)
+  G[start] = 0
   open.push(hEst(start), start)
-  const closed = new Set<number>()
   let expanded = 0
   while (open.size && expanded++ < maxNodes) {
     const c = open.pop()
     if (c === goal) {
       const path = [c]
       let p = c
-      while (from.has(p)) { p = from.get(p)!; path.push(p) }
+      while (FROM[p] >= 0) { p = FROM[p]; path.push(p) }
       return path.reverse()
     }
-    if (closed.has(c)) continue
-    closed.add(c)
+    if (FLAG[c] & CLOSED) continue
+    FLAG[c] |= CLOSED
     const x = c % w, y = (c / w) | 0
-    const gc = g.get(c)!
+    const gc = G[c]
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue
       const nx = x + dx, ny = y + dy
       if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
       const n = ny * w + nx
-      if (closed.has(n) || !passable(n)) continue
-      if (dx && dy && (!passable(y * w + nx) || !passable(ny * w + x))) continue
+      if (look(n) !== OPEN) continue
+      if (dx && dy && ((look(y * w + nx) | look(ny * w + x)) & BLOCKED)) continue
       const ng = gc + (dx && dy ? Math.SQRT2 : 1)
-      if (ng < (g.get(n) ?? Infinity)) { g.set(n, ng); from.set(n, c); open.push(ng + hEst(n), n) }
+      if (ng < G[n]) { G[n] = ng; FROM[n] = c; open.push(ng + hEst(n), n) }
     }
   }
   return null

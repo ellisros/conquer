@@ -141,7 +141,7 @@ export function createGame(world: World, config: MatchConfig): GameState {
   const s: GameState = {
     worldId: world.id, config, time: 0, rng: (config.seed * 2654435761) >>> 0, nextId: 1, nextSeq: 1,
     owner: new Uint8Array(n), edgePos: new Int32Array(n).fill(-1),
-    empires: [], attacks: [], buildings: [], postsBy: [], rails: [], ships: [], boats: [], pacts: [], missiles: [], craters: [], offers: [], asks: [], goals: [], goalsDone: 0, events: [], fx: [], changed: [], fullRepaint: true,
+    empires: [], attacks: [], buildings: [], postsBy: [], bgrid: new Map(), byId: new Map(), byType: { city: [], factory: [], port: [], post: [], barracks: [], sam: [], silo: [] }, rails: [], ships: [], boats: [], pacts: [], missiles: [], craters: [], offers: [], asks: [], goals: [], goalsDone: 0, events: [], fx: [], changed: [], fullRepaint: true,
     over: false, winner: -1,
   }
   // startX < 0: the player picks a spot on the map before the clock starts (see spawnPlayer).

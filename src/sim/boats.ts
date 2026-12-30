@@ -61,7 +61,7 @@ export function launchBoat(s: GameState, w: World, id: number, tx: number, ty: n
   if (from < 0) return { ok: false, reason: 'You have no coast to sail from' }
   const fx = from % w.w, fy = (from / w.w) | 0
   const c0 = oceanCellNear(w, fx, fy), c1 = oceanCellNear(w, lx, ly)
-  const path = astar(w.navW, w.navH, c0, c1, (c) => w.nav[c] === 1, 90000)
+  const path = w.nav[c0] === w.nav[c1] ? astar(w.navW, w.navH, c0, c1, (c) => w.nav[c] > 0, 90000) : null
   if (!path) return { ok: false, reason: 'No sea route there' }
   let route = [fx, fy]
   for (const c of path) route.push((c % w.navW) * NAV_CELL + NAV_CELL / 2, ((c / w.navW) | 0) * NAV_CELL + NAV_CELL / 2)

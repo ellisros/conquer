@@ -7,7 +7,7 @@ import { canPlace, costFor, placeBuilding } from './buildings'
 import { atPeace, breakPact, offerPeace } from './diplomacy'
 import { launchMissile, readySilo } from './missiles'
 import { draw } from './rng'
-import { N8, inBounds } from './territory'
+import { inBounds, inner, inside, off8 } from './territory'
 import type { Attack, BuildingType, Empire, GameState } from './types'
 
 interface Contact { count: number; fx: number; fy: number }
@@ -15,20 +15,19 @@ interface Contact { count: number; fx: number; fy: number }
 /** Which targets (-1 = unclaimed land) does this empire border, and where? */
 function contacts(s: GameState, w: World, e: Empire): Map<number, Contact> {
   const out = new Map<number, Contact>()
+  const off = off8(w.w)
   const stride = Math.max(1, Math.floor(e.edge.length / 3000))
   for (let i = Math.floor(draw(s) * stride); i < e.edge.length; i += stride) {
     const p = e.edge[i]
-    const x = p % w.w, y = (p / w.w) | 0
-    for (const [dx, dy] of N8) {
-      const nx = x + dx, ny = y + dy
-      if (!inBounds(w, nx, ny)) continue
-      const q = ny * w.w + nx
-      if (!w.land[q]) continue
+    const safe = inner(w, p)
+    for (let k = 0; k < 8; k++) {
+      if (!safe && !inside(w, p, k)) continue
+      const q = p + off[k]
       const t = s.owner[q] - 1
-      if (t === e.id) continue
-      const c = out.get(t) ?? { count: 0, fx: nx, fy: ny }
-      c.count += stride
-      out.set(t, c)
+      if (t === e.id || !w.land[q]) continue
+      const c = out.get(t)
+      if (c) c.count += stride
+      else out.set(t, { count: stride, fx: q % w.w, fy: (q / w.w) | 0 })
       break
     }
   }
@@ -89,7 +88,7 @@ function spend(s: GameState, w: World, e: Empire, p: AiProfile, landContact: boo
 }
 
 /** Does any other living empire own a silo? */
-const armsRace = (s: GameState, id: number) => s.buildings.some((b) => b.type === 'silo' && b.owner !== id)
+const armsRace = (s: GameState, id: number) => s.byType.silo.some((b) => b.owner !== id)
 
 /** A pixel of empire t's land near (x, y), searched outward in rings. */
 function landOf(s: GameState, w: World, t: number, x: number, y: number, R = 14): [number, number] | null {

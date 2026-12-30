@@ -28,7 +28,7 @@ export interface World {
   land: Uint8Array
   landCount: number
   latOf(y: number): number
-  /** coarse ocean grid used by trade ships: 1 = open ocean cell */
+  /** coarse ocean grid used by ships: 0 = not sailable, otherwise which connected sea the cell is in */
   nav: Uint8Array
   navW: number
   navH: number
