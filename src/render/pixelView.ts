@@ -3,6 +3,7 @@ import type { BuildingType, GameState, Weapon } from '../sim/types'
 import { sound } from '../audio/sound'
 import { fmt } from '../ui/format'
 import type { World } from '../world/types'
+import { MapLayer } from './mapLayer'
 import { terrainOf } from './terrain'
 
 /** Everything the view needs to draw a frame. The match and the setup screen both provide one. */
@@ -20,7 +21,12 @@ export interface Scene {
   peaceWith?: (id: number) => boolean
   /** missile targeting reticle */
   aiming?: { weapon: Weapon; x: number; y: number } | null
+  mapMode?: MapMode
+  /** country colour override for the current map mode */
+  tint?: (id: number) => [number, number, number] | null
 }
+
+export type MapMode = 'countries' | 'relations' | 'strength' | 'terrain'
 
 export interface ViewHandlers {
   onHover?: (x: number, y: number, clientX: number, clientY: number) => void
@@ -28,8 +34,6 @@ export interface ViewHandlers {
   onDoubleClick?: (x: number, y: number) => void
 }
 
-const TILE = 64
-const FLASH = 0.6
 const FONT = '"Montserrat Variable", sans-serif'
 
 const hexToRgb = (hex: string): [number, number, number] => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)]
@@ -45,18 +49,11 @@ export class PixelView {
   view = { x: 0, y: 0, k: 1 }
 
   private ctx: CanvasRenderingContext2D
-  private off: HTMLCanvasElement
-  private offCtx: CanvasRenderingContext2D
-  private img: ImageData
-  private px: Uint32Array
-  private base: Uint32Array
-  private flashT: Float32Array
-  private flashQ: { i: number; t: number }[] = []
-  private flashHead = 0
-  private dirty: Uint8Array
-  private tilesX: number
+  private map: MapLayer
   private pal: [number, number, number][] = []
-  private lit = -1
+  private tintKey = ''
+  private calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+  private icons = new Map<string, HTMLCanvasElement>()
   private raf = 0
   private minK = 1
   private targetK = 1
@@ -85,32 +82,18 @@ export class PixelView {
   private fronts = new Map<number, { x: number; y: number; r: number }>()
   private floaters: { x: number; y: number; t0: number; text: string; color: string; big: boolean }[] = []
   private rings: { x: number; y: number; r0: number; t0: number; dur: number; color: string }[] = []
-  private palEdge: [number, number, number][] = []
-  private palFront: [number, number, number][] = []
-  private palGlow: [number, number, number][] = []
   private palInk: string[] = []
   private labels = new Map<number, { x: number; y: number; r: number }>()
   private lblOwner: Uint8Array | null = null
   private lblDist: Uint16Array | null = null
   private labelsAt = 0
+  private mini: ImageData | null = null
   private fly: { t0: number; dur: number; x0: number; y0: number; k0: number; x1: number; y1: number; k1: number } | null = null
 
   constructor(private canvas: HTMLCanvasElement, scene: Scene) {
     this.scene = scene
-    const { w, h } = scene.world
     this.ctx = canvas.getContext('2d', { alpha: false })!
-    this.off = document.createElement('canvas')
-    this.off.width = w; this.off.height = h
-    this.offCtx = this.off.getContext('2d')!
-    this.img = this.offCtx.createImageData(w, h)
-    this.px = new Uint32Array(this.img.data.buffer)
-    const t = terrainOf(scene.world)
-    this.base = t.base
-    this.flashT = new Float32Array(w * h)
-    this.tilesX = Math.ceil(w / TILE)
-    this.dirty = new Uint8Array(this.tilesX * Math.ceil(h / TILE))
-    this.px.set(this.base)
-    this.offCtx.putImageData(this.img, 0, 0)
+    this.map = new MapLayer(scene.world, terrainOf(scene.world))
     this.pendingPaint = true
 
     this.ro = new ResizeObserver(() => this.resize())
@@ -124,7 +107,10 @@ export class PixelView {
     cancelAnimationFrame(this.raf)
     this.ro.disconnect()
     this.cleanup.forEach((f) => f())
+    this.map.destroy()
   }
+
+
 
   setScene(scene: Scene) {
     this.scene = scene
@@ -266,120 +252,39 @@ export class PixelView {
   private rebuildPalette() {
     const st = this.scene.state
     this.pal = [[0, 0, 0]]
-    this.palEdge = [[0, 0, 0]]
-    this.palFront = [[0, 0, 0]]
-    this.palGlow = [[0, 0, 0]]
     this.palInk = ['#000']
     if (st) for (const e of st.empires) {
       const c = hexToRgb(e.color)
       this.pal.push(c)
-      this.palEdge.push([c[0] * 0.72, c[1] * 0.72, c[2] * 0.72])
-      this.palFront.push([c[0] * 0.52, c[1] * 0.52, c[2] * 0.52])
-      this.palGlow.push([c[0] + (255 - c[0]) * 0.7, c[1] + (255 - c[1]) * 0.7, c[2] + (255 - c[2]) * 0.65])
       this.palInk.push(`rgb(${(c[0] * 0.38) | 0},${(c[1] * 0.38) | 0},${(c[2] * 0.38) | 0})`)
     }
   }
 
-  /**
-   * Owned land is the country colour laid over the terrain (so relief and biomes show through),
-   * outlined with a solid darker border; borders facing another country are darker still.
-   * Freshly captured pixels glow in a light tint and settle over FLASH seconds: the wave front shines.
-   */
-  private paintPixel(i: number, now: number) {
-    const st = this.scene.state
-    const { w, h } = this.scene.world
-    const v = st ? st.owner[i] : 0
-    const base = this.base[i]
-    let out = base
-    if (v) {
-      const o = st!.owner
-      const x = i % w, y = (i / w) | 0
-      let border = x === 0 || y === 0 || x === w - 1 || y === h - 1
-      let foreign = false
-      if (!border) {
-        const a = o[i - 1], b = o[i + 1], c = o[i - w], d = o[i + w]
-        border = a !== v || b !== v || c !== v || d !== v
-        foreign = (a && a !== v) || (b && b !== v) || (c && c !== v) || (d && d !== v) ? true : false
-      }
-      let r: number, g: number, bl: number
-      if (border) {
-        const c = foreign ? this.palFront[v] : this.palEdge[v]
-        r = c[0]; g = c[1]; bl = c[2]
-      } else {
-        const c = this.pal[v]
-        const al = v - 1 === this.lit ? 0.76 : v - 1 === this.scene.playerId ? 0.68 : 0.52
-        const br = base & 255, bg = (base >> 8) & 255, bb = (base >> 16) & 255
-        r = br + (c[0] - br) * al; g = bg + (c[1] - bg) * al; bl = bb + (c[2] - bb) * al
-      }
-      const f = now - this.flashT[i]
-      if (this.flashT[i] > 0 && f < FLASH) {
-        const t = 1 - f / FLASH
-        const gc = this.palGlow[v]
-        const m = t * t * 0.9
-        r += (gc[0] - r) * m; g += (gc[1] - g) * m; bl += (gc[2] - bl) * m
-      }
-      out = (255 << 24) | ((bl | 0) << 16) | ((g | 0) << 8) | (r | 0)
-    }
-    this.px[i] = out
-    this.dirty[((i / w / TILE) | 0) * this.tilesX + (((i % w) / TILE) | 0)] = 1
-  }
-
-  private paintAround(i: number, now: number) {
-    const { w, h } = this.scene.world
-    const x = i % w, y = (i / w) | 0
-    this.paintPixel(i, now)
-    if (x > 0) this.paintPixel(i - 1, now)
-    if (x < w - 1) this.paintPixel(i + 1, now)
-    if (y > 0) this.paintPixel(i - w, now)
-    if (y < h - 1) this.paintPixel(i + w, now)
-  }
-
-  private paintAll(now: number) {
-    this.rebuildPalette()
-    const n = this.scene.world.w * this.scene.world.h
-    for (let i = 0; i < n; i++) this.paintPixel(i, now)
-  }
-
   private syncPixels(nowMs: number) {
     const st = this.scene.state
-    const now = nowMs / 1000
-    if (this.pendingPaint || (st && st.fullRepaint)) {
-      this.paintAll(now)
+    if (this.pendingPaint || st?.fullRepaint) {
+      this.map.setAll(st?.owner ?? null)
       this.pendingPaint = false
       this.labelsAt = 0
       if (st) { st.fullRepaint = false; st.changed.length = 0 }
-    } else if (st && st.changed.length) {
-      const flash = st.changed.length < 20000
-      for (const p of st.changed) {
-        if (flash) { this.flashT[p] = now; this.flashQ.push({ i: p, t: now }) }
-        this.paintAround(p, now)
-      }
+    } else if (st?.changed.length) {
+      this.map.setPixels(st.owner, st.changed, nowMs, st.changed.length < 20000)
       st.changed.length = 0
     }
-    if (st && st.empires.length + 1 !== this.pal.length) this.rebuildPalette()
-    const want = this.scene.highlightEmpire
-    if (want !== this.lit) {
-      const old = this.lit
-      this.lit = want
-      if (st) for (let i = 0; i < st.owner.length; i++) { const o = st.owner[i] - 1; if (o >= 0 && (o === old || o === want)) this.paintPixel(i, now) }
-    }
-    // Animate glowing pixels toward their settled colour; recent ones repaint every frame.
-    let k = this.flashHead
-    while (k < this.flashQ.length && now - this.flashQ[k].t >= FLASH) { this.paintPixel(this.flashQ[k].i, now); k++ }
-    this.flashHead = k
-    const live = this.flashQ.length - k
-    if (live < 6000) for (let j = k; j < this.flashQ.length; j++) this.paintPixel(this.flashQ[j].i, now)
-    if (this.flashHead > 50000) { this.flashQ = this.flashQ.slice(this.flashHead); this.flashHead = 0 }
-    this.flush()
+    if (st) this.paintTints(st, nowMs)
   }
 
-  private flush() {
-    const { w, h } = this.scene.world
-    for (let t = 0; t < this.dirty.length; t++) {
-      if (!this.dirty[t]) continue
-      this.dirty[t] = 0
-      const x = (t % this.tilesX) * TILE, y = ((t / this.tilesX) | 0) * TILE
-      this.offCtx.putImageData(this.img, 0, 0, x, y, Math.min(TILE, w - x), Math.min(TILE, h - y))
+  /** Country colours for the shader: refreshed on selection, map mode changes and a few times a second. */
+  private paintTints(st: GameState, nowMs: number) {
+    const lit = this.scene.highlightEmpire, mode = this.scene.mapMode ?? 'countries'
+    const key = `${mode}|${lit}|${st.empires.length}|${mode === 'countries' || mode === 'terrain' ? 0 : (nowMs / 400) | 0}`
+    if (key === this.tintKey) return
+    this.tintKey = key
+    if (st.empires.length + 1 !== this.pal.length) this.rebuildPalette()
+    for (const e of st.empires) {
+      const c = this.scene.tint?.(e.id) ?? this.pal[e.id + 1]
+      const al = mode === 'terrain' ? 0.16 : mode !== 'countries' ? 0.8 : e.id === lit ? 0.76 : e.id === this.scene.playerId ? 0.68 : 0.52
+      this.map.tint(e.id + 1, c[0], c[1], c[2], e.id === lit ? Math.max(al, 0.6) : al)
     }
   }
 
@@ -410,7 +315,14 @@ export class PixelView {
     }
     for (let cy = 1; cy < gh - 1; cy++) for (let cx = 1; cx < gw - 1; cx++) {
       const i = cy * gw + cx
-      if (dist[i] > 1) dist[i] = Math.min(dist[i], dist[i - 1] + 1, dist[i - gw] + 1, dist[i - gw - 1] + 1.4, dist[i - gw + 1] + 1.4)
+      if (dist[i] <= 1) continue
+      let d = dist[i]
+      const a = dist[i - 1] + 1, b = dist[i - gw] + 1, c = dist[i - gw - 1] + 1.4, e = dist[i - gw + 1] + 1.4
+      if (a < d) d = a
+      if (b < d) d = b
+      if (c < d) d = c
+      if (e < d) d = e
+      dist[i] = d
     }
     const best = new Map<number, { d: number; i: number }>()
     for (let cy = gh - 2; cy >= 1; cy--) for (let cx = gw - 2; cx >= 1; cx--) {
@@ -440,6 +352,7 @@ export class PixelView {
       let fs = Math.min(26, rs * 0.6, (2.3 * rs) / (0.6 * len))
       if (you) fs = Math.max(fs, Math.min(13, rs * 1.2))
       if (fs < (you ? 7 : 8.5)) continue
+      fs = Math.round(fs * 2) / 2 // few distinct sizes keep the browser's glyph cache warm
       const x = view.x + l.x * k, y = view.y + l.y * k
       if (x < -200 || y < -60 || x > this.cw + 200 || y > this.ch + 60) continue
       cands.push({ e, x, y, fs })
@@ -584,19 +497,23 @@ export class PixelView {
 
   private draw(now: number) {
     const { ctx, view } = this
-    const { world, state } = this.scene
+    const { state } = this.scene
     const k = view.k
     const st = (now - this.shake.t0) / 700
     const mag = st < 1 ? this.shake.mag * (1 - st) ** 2 : 0
     const ox = mag ? (Math.random() - 0.5) * mag : 0, oy = mag ? (Math.random() - 0.5) * mag : 0
     ctx.setTransform(this.dpr, 0, 0, this.dpr, ox * this.dpr, oy * this.dpr)
-    ctx.fillStyle = '#1d4c7c'
-    ctx.fillRect(0, 0, this.cw, this.ch)
-    ctx.imageSmoothingEnabled = k < 1
-    ctx.imageSmoothingQuality = 'medium'
-    const sx = Math.max(0, Math.floor(-view.x / k)), sy = Math.max(0, Math.floor(-view.y / k))
-    const ex = Math.min(world.w, Math.ceil((this.cw - view.x) / k)), ey = Math.min(world.h, Math.ceil((this.ch - view.y) / k))
-    if (ex > sx && ey > sy) ctx.drawImage(this.off, sx, sy, ex - sx, ey - sy, view.x + sx * k, view.y + sy * k, (ex - sx) * k, (ey - sy) * k)
+    if (mag) { ctx.fillStyle = '#1d4c7c'; ctx.fillRect(-20, -20, this.cw + 40, this.ch + 40) }
+    if (!this.map.ok) {
+      ctx.fillStyle = '#0b0d14'; ctx.fillRect(0, 0, this.cw, this.ch)
+      ctx.fillStyle = '#fff'; ctx.font = `700 15px ${FONT}`; ctx.textAlign = 'center'
+      ctx.fillText('The map needs WebGL 2. Turn on hardware acceleration or try another browser.', this.cw / 2, this.ch / 2)
+      return
+    }
+    this.map.render(now, view, this.cw, this.ch, this.dpr, !this.calm)
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(this.map.canvas, 0, 0, this.cw, this.ch)
+    ctx.imageSmoothingEnabled = true
 
     if (!state) { this.drawFocus(now); return }
     if (!this.seeded) { for (const b of state.buildings) this.seenBuildings.set(b.id, -1e9); this.seeded = true }
@@ -684,13 +601,13 @@ export class PixelView {
   }
 
   private drawPostRadius(st: GameState) {
-    const sel = st.buildings.find((b) => b.id === this.scene.selectedBuilding)
+    const sel = st.byId.get(this.scene.selectedBuilding)
     const R = (t?: BuildingType) => (t === 'post' ? B.POST_RADIUS : t === 'sam' ? B.SAM_RADIUS : 0)
     const pl = this.scene.placing
     if (sel && R(sel.type)) this.radius(sel.x + 0.5, sel.y + 0.5, st.empires[sel.owner].color, R(sel.type))
     if (pl && R(pl.type) && pl.x >= 0) this.radius(pl.x + 0.5, pl.y + 0.5, pl.ok ? '#6bff9a' : '#ff6b6b', R(pl.type))
     // While placing air defence, show the cover your existing sites give.
-    if (pl?.type === 'sam') for (const b of st.buildings) if (b.type === 'sam' && b.owner === this.scene.playerId) this.radius(b.x + 0.5, b.y + 0.5, '#7fd3ff', B.SAM_RADIUS)
+    if (pl?.type === 'sam') for (const b of st.byType.sam) if (b.owner === this.scene.playerId) this.radius(b.x + 0.5, b.y + 0.5, '#7fd3ff', B.SAM_RADIUS)
   }
 
   private radius(x: number, y: number, color: string, R: number) {
@@ -769,7 +686,7 @@ export class PixelView {
       const mine = b.owner === this.scene.playerId
       let seen = this.seenBuildings.get(b.id)
       if (seen === undefined) { seen = now; this.seenBuildings.set(b.id, now) }
-      const age = (now - seen) / 1000
+      const age = Math.max(0, now - seen) / 1000
       if (!icons) {
         if (k < 0.9 && !mine) continue
         const d = b.type === 'city' ? 3 : 2
@@ -782,7 +699,7 @@ export class PixelView {
         ctx.strokeStyle = e.color; ctx.globalAlpha = 1 - age / 0.9; ctx.lineWidth = 2
         ctx.beginPath(); ctx.arc(x, y, sz * 0.6 + age * sz * 1.2, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1
       }
-      if (pop > 0.05) this.icon(b.type, x, y, sz * pop, e.color, 1)
+      if (pop > 0.05) this.badge(b.type, x, y, sz * pop, e.color, 1)
       if (b.id === this.scene.selectedBuilding) {
         ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2
         ctx.setLineDash([4, 3]); ctx.lineDashOffset = -now / 60
@@ -791,13 +708,31 @@ export class PixelView {
     }
   }
 
-  private icon(type: BuildingType, x: number, y: number, s: number, color: string, alpha: number) {
+  /** A building marker: a ring in the owner's colour under a pre-drawn icon. */
+  private badge(type: BuildingType, x: number, y: number, s: number, color: string, alpha: number) {
     const { ctx } = this
-    ctx.save()
     ctx.globalAlpha = alpha
-    ctx.translate(x, y)
-    ctx.fillStyle = '#f8f6f0'; ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.4, s * 0.11)
-    ctx.beginPath(); ctx.arc(0, 0, s * 0.56, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
+    ctx.fillStyle = color
+    ctx.beginPath(); ctx.arc(x, y, s * 0.56 + Math.max(0.7, s * 0.055), 0, Math.PI * 2); ctx.fill()
+    const px = Math.max(8, Math.round(s * this.dpr))
+    const key = type + px
+    let img = this.icons.get(key)
+    if (!img) {
+      img = document.createElement('canvas')
+      img.width = img.height = Math.ceil(px * 1.12)
+      const c = img.getContext('2d')!
+      c.translate(img.width / 2, img.height / 2)
+      this.icon(c, type, px)
+      this.icons.set(key, img)
+    }
+    const d = s * 1.12
+    ctx.drawImage(img, x - d / 2, y - d / 2, d, d)
+    ctx.globalAlpha = 1
+  }
+
+  private icon(ctx: CanvasRenderingContext2D, type: BuildingType, s: number) {
+    ctx.fillStyle = '#f8f6f0'
+    ctx.beginPath(); ctx.arc(0, 0, s * 0.51, 0, Math.PI * 2); ctx.fill()
     ctx.fillStyle = '#2a2d38'; ctx.strokeStyle = '#2a2d38'
     const u = s / 10
     if (type === 'city') {
@@ -829,7 +764,6 @@ export class PixelView {
       ctx.moveTo(0, -4 * u); ctx.lineTo(3.4 * u, -2.6 * u); ctx.lineTo(3 * u, 1.2 * u); ctx.quadraticCurveTo(2 * u, 3.4 * u, 0, 4.4 * u)
       ctx.quadraticCurveTo(-2 * u, 3.4 * u, -3 * u, 1.2 * u); ctx.lineTo(-3.4 * u, -2.6 * u); ctx.closePath(); ctx.fill()
     }
-    ctx.restore()
   }
 
   private drawGhost() {
@@ -838,7 +772,7 @@ export class PixelView {
     const { view } = this
     const sz = Math.max(12, Math.min(18, view.k * 3.2))
     const x = view.x + (g.x + 0.5) * view.k, y = view.y + (g.y + 0.5) * view.k
-    this.icon(g.type, x, y, sz, g.ok ? '#3ddc97' : '#e5484d', 0.85)
+    this.badge(g.type, x, y, sz, g.ok ? '#3ddc97' : '#e5484d', 0.85)
   }
 
   // ---- strategic weapons -----------------------------------------------------
@@ -961,8 +895,8 @@ export class PixelView {
     const { ctx, view } = this
     ctx.save()
     ctx.setLineDash([4, 4])
-    for (const b of st.buildings) {
-      if (b.type !== 'sam' || b.owner === this.scene.playerId) continue
+    for (const b of st.byType.sam) {
+      if (b.owner === this.scene.playerId) continue
       const bx = view.x + (b.x + 0.5) * view.k, by = view.y + (b.y + 0.5) * view.k, R = B.SAM_RADIUS * view.k
       if (bx < -R || by < -R || bx > this.cw + R || by > this.ch + R) continue
       const covers = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 <= B.SAM_RADIUS ** 2
@@ -974,7 +908,6 @@ export class PixelView {
     const r = Math.max(6, WEAPON_INFO[a.weapon].radius * view.k)
     ctx.fillStyle = 'rgba(255,80,60,0.16)'; ctx.strokeStyle = '#ff5a3c'; ctx.lineWidth = 2
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
-    ctx.rotate(0)
     const s = 9 + Math.sin(now / 150) * 2
     ctx.beginPath()
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(x + dx * (r + 3), y + dy * (r + 3)); ctx.lineTo(x + dx * (r + 3 + s), y + dy * (r + 3 + s)) }
@@ -1092,10 +1025,21 @@ export class PixelView {
 
   /** Whole-world thumbnail with the current view outlined. */
   paintMinimap(ctx: CanvasRenderingContext2D, mw: number, mh: number) {
-    ctx.imageSmoothingEnabled = true
-    ctx.fillStyle = '#1d4c7c'; ctx.fillRect(0, 0, mw, mh)
-    ctx.drawImage(this.off, 0, 0, mw, mh)
-    const { w, h } = this.scene.world
+    const { w, h, land } = this.scene.world
+    const own = this.scene.state?.owner
+    const W = ctx.canvas.width, H = ctx.canvas.height
+    if (this.mini?.width !== W || this.mini.height !== H) this.mini = ctx.createImageData(W, H)
+    const px = new Uint32Array(this.mini.data.buffer)
+    for (let y = 0, i = 0; y < H; y++) {
+      const row = Math.floor(((y + 0.5) * h) / H) * w
+      for (let x = 0; x < W; x++, i++) {
+        const p = row + Math.floor(((x + 0.5) * w) / W)
+        const v = own ? own[p] : 0
+        if (v) { const c = this.pal[v]; px[i] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0] }
+        else px[i] = land[p] ? 0xff6f8a72 : 0xff7c4c1d
+      }
+    }
+    ctx.putImageData(this.mini, 0, 0)
     const sx = mw / w, sy = mh / h
     const x0 = (-this.view.x / this.view.k) * sx, y0 = (-this.view.y / this.view.k) * sy
     const vw = (this.cw / this.view.k) * sx, vh = (this.ch / this.view.k) * sy

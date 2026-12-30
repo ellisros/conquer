@@ -4,7 +4,7 @@ import { sound } from '../audio/sound'
 import { PixelView } from '../render/pixelView'
 import { BUILDINGS, WEAPON_INFO } from '../sim/balance'
 import { BUILDING_TYPES, WEAPONS } from '../sim/types'
-import { BannerView, OfferCard, Controls, Dock, Feed, Fronts, InfoPanel, Leaderboard, Objectives, SpawnPanel, ToastView, Tooltip, TopBar } from './Hud'
+import { BannerView, OfferCard, Controls, Dock, Feed, Fronts, InfoPanel, Leaderboard, Objectives, SpawnPanel, ToastView, Tooltip, TopBar, type Tip } from './Hud'
 import { Minimap } from './Minimap'
 import { EndModal, PauseMenu, SettingsModal, StatsModal } from './Modals'
 
@@ -12,7 +12,8 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
   useSyncExternalStore(game.subscribe, game.getVersion)
   const canvas = useRef<HTMLCanvasElement>(null)
   const viewRef = useRef<PixelView | null>(null)
-  const [tip, setTip] = useState<{ x: number; y: number; cx: number; cy: number } | null>(null)
+  const setTip = useRef<(t: Tip | null) => void>(() => {})
+  const bindTip = useCallback((set: (t: Tip | null) => void) => { setTip.current = set }, [])
   const [menu, setMenu] = useState(false)
   const [statsOpen, setStatsOpen] = useState(false)
   const [settings, setSettings] = useState(false)
@@ -46,7 +47,7 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
         game.hover = x >= 0 ? { x, y } : null
         if (game.placing) game.aim(x, y)
         if (game.aiming) { game.aiming.x = x; game.aiming.y = y }
-        setTip(x >= 0 && !game.placing && !game.aiming ? { x, y, cx, cy } : null)
+        setTip.current(x >= 0 && !game.placing && !game.aiming ? { x, y, cx, cy } : null)
       },
       onClick: (x, y, _cx, _cy, button) => {
         if (game.spawning) { if (button === 0 && x >= 0) game.spawnAt(x, y); return }
@@ -148,7 +149,7 @@ export function GameScreen({ game, onQuit, onRematch }: { game: Game; onQuit: ()
         </div>
       </div>
       {mini && <div className="pointer-events-none absolute bottom-2.5 left-2.5 hidden min-[1560px]:block"><Minimap world={game.world} view={getView} /></div>}
-      <Tooltip game={game} tip={game.paused ? null : tip} />
+      <Tooltip game={game} bind={bindTip} />
       {menu && <PauseMenu game={game} onResume={() => openMenu(false)} onQuit={onQuit} />}
       {statsOpen && !menu && <StatsModal game={game} onClose={() => setStatsOpen(false)} />}
       {settings && <SettingsModal onClose={() => setSettings(false)} />}

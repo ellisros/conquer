@@ -94,7 +94,7 @@ export class Game implements Scene {
     // Banners stay ~3.2 s each (real time), queued.
     const head = this.banners[0]
     if (head && nowMs - head.at > 3200) { this.banners.shift(); if (this.banners[0]) this.banners[0].at = nowMs; this.notify() }
-    if (nowMs - this.lastNotify > 160) { this.lastNotify = nowMs; this.notify() }
+    if (nowMs - this.lastNotify > 250) { this.lastNotify = nowMs; this.notify() }
     if (!this.spawning && nowMs - this.lastAch > 1000) { this.lastAch = nowMs; this.pollAchievements() }
     if (nowMs - this.lastSave > 30000 && !this.state.over) { this.lastSave = nowMs; writeSave(this.state) }
   }

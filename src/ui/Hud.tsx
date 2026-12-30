@@ -1,5 +1,5 @@
 import { Bomb, Crosshair, Radar, Radiation, Rocket, Tent, Anchor, BarChart3, Handshake, Map as MapIcon, Building2, Check, ChevronDown, ChevronUp, Coins, Crown, Factory, Locate, Menu, Minus, Pause, Play, Plus, Sailboat, Settings, Shield, Shuffle, Swords, Target, Trash2, UserPlus, Users, X } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { SPEEDS, type Game } from '../game/game'
 import { B, BUILDINGS, RANKS, WEAPON_INFO } from '../sim/balance'
 import { costFor } from '../sim/buildings'
@@ -461,7 +461,7 @@ export function Feed({ game, onFly }: { game: Game; onFly: (x: number, y: number
     <ul className="flex w-56 flex-col gap-1">
       {items.map((f) => (
         <li key={f.id} className="pop-in" style={{ opacity: 1 - Math.max(0, now - f.t - 28) / 12 }}>
-          <button className={`pointer-events-auto w-full rounded-r-md border-l-2 bg-black/45 px-2 py-1 text-left text-[0.68rem] font-bold leading-snug backdrop-blur-sm ${tone(f.tone)} ${f.x !== undefined ? 'hover:bg-black/65' : 'cursor-default'}`}
+          <button className={`pointer-events-auto w-full rounded-r-md border-l-2 bg-black/60 px-2 py-1 text-left text-[0.68rem] font-bold leading-snug ${tone(f.tone)} ${f.x !== undefined ? 'hover:bg-black/65' : 'cursor-default'}`}
             onClick={() => f.x !== undefined && onFly(f.x, f.y!)}>
             {f.text}
           </button>
@@ -493,8 +493,13 @@ export function ToastView({ game }: { game: Game }) {
   return <div key={t.id} className={`toast panel px-3.5 py-1.5 text-xs font-bold ${tone}`}>{t.text}</div>
 }
 
-export function Tooltip({ game, tip }: { game: Game; tip: { x: number; y: number; cx: number; cy: number } | null }) {
-  if (!tip) return null
+export interface Tip { x: number; y: number; cx: number; cy: number }
+
+/** Owns its position, so moving the mouse re-renders this and not the whole HUD. */
+export function Tooltip({ game, bind }: { game: Game; bind: (set: (t: Tip | null) => void) => void }) {
+  const [tip, setTip] = useState<Tip | null>(null)
+  useEffect(() => bind(setTip), [bind])
+  if (!tip || game.paused) return null
   const { x, y } = tip
   const land = game.isLand(x, y)
   const owner = land ? game.ownerAt(x, y) : -1
